@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Routine</string>
+    <string name="title_activity_main">Routine</string>
+    <string name="package_name">co.gatho.routine</string>
+    <string name="custom_url_scheme">co.gatho.routine</string>
+</resources>

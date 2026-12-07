@@ -1,0 +1,14 @@
+{
+  "appId": "co.gatho.routine",
+  "appName": "Routine",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

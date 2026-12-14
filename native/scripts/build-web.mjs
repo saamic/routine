@@ -1,4 +1,5 @@
-// Builds native/www from the PWA at the repo root. The root index.html stays the single
+// Builds native/www (or the directory given as the first argument, e.g. ../desktop/www for the
+// Electron app) from the PWA at the repo root. The root index.html stays the single
 // source of truth (routine-sync and every content edit keep happening there); this script
 // turns it into something that runs offline inside the Capacitor WebView:
 //   - React/ReactDOM served from local vendor files instead of unpkg
@@ -10,13 +11,13 @@
 // loudly instead of shipping a half-converted page.
 import { build, transform } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const nativeDir = join(here, "..");
 const root = join(nativeDir, "..");
-const out = join(nativeDir, "www");
+const out = process.argv[2] ? resolve(process.argv[2]) : join(nativeDir, "www");
 // Read straight from node_modules: some of these subpaths are not in the packages' "exports".
 const pkgFile = (spec) => join(nativeDir, "node_modules", spec);
 

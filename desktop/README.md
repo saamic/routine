@@ -1,0 +1,23 @@
+# Routine desktop (Electron)
+
+Mac, Windows and Linux app for the Routine PWA. Like the iOS app, the content and behavior live
+only in `../index.html`: `npm run build` converts it into an offline bundle in `www/` using
+`../native/scripts/build-web.mjs` (vendored React, bundled fonts, no service worker).
+
+Requires Node 24+.
+
+```sh
+cd desktop
+npm install
+npm start          # build www/ and run the app
+npm run dist:mac   # build dist/Routine-<version>-arm64.dmg (and x64)
+```
+
+What the shell adds on top of the page (`main.js`):
+- Timers and the chime keep running while the window is hidden (`backgroundThrottling: false`).
+- `navigator.wakeLock` keeps the display awake mid-routine.
+- Evernote and web links open in their own apps.
+
+The Mac build is ad-hoc signed, not notarized. That's fine on your own Mac. The first time you open
+a downloaded copy, right-click the app → Open. Sharing it without that warning needs a paid Apple
+Developer account.

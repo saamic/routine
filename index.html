@@ -35,7 +35,7 @@
     integrity="sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj" crossorigin="anonymous"></script>
 
   <script type="text/babel" data-presets="react">
-    const { useState, useEffect, useCallback, useRef } = React;
+    const { useState, useEffect, useCallback, useRef, useMemo } = React;
 
     const INTRO_HEADLINE = "Clear your mind"; // shown on the opening page of both modes
 
@@ -572,6 +572,22 @@
       }, []);
     }
 
+    // System alarms, iOS app only: window.RoutineNativeAlarm is defined by native/src/native-shim.js
+    // and absent in a browser. The WebView's timers freeze once the app is backgrounded or the phone
+    // locks, so there the OS (AlarmKit) keeps the countdown on the Lock Screen / Dynamic Island and
+    // rings like the Clock app, silent mode included.
+    const NativeAlarm = window.RoutineNativeAlarm || null;
+    // Alarm ids are UUIDs derived from the timer's storage key, so a reloaded page finds the alarm
+    // it scheduled before (128 bits from four 32-bit FNV-1a-style hashes).
+    function alarmId(key) {
+      const h = [0x811c9dc5, 0x050c5d1f, 0x1b873593, 0x6a09e667];
+      for (let i = 0; i < key.length; i++) {
+        for (let j = 0; j < 4; j++) h[j] = Math.imul(h[j] ^ key.charCodeAt(i), 16777619 + 2 * j);
+      }
+      const x = h.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("").toUpperCase();
+      return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+    }
+
     // Wall-clock countdown shared by the step timers. Instead of decrementing a tick each second,
     // it tracks a real end-timestamp and derives `remaining` from Date.now(), so it stays accurate
     // when the tab is backgrounded/suspended (mobile Safari throttles or freezes intervals): on
@@ -581,13 +597,47 @@
     // seeded at construction rather than restored from an effect: sibling effects that resync an
     // idle timer to its chosen duration read the same pre-update `running` and would null the
     // deadline right back out.
-    function useCountdown(onExpire, initial = 0, deadline = null) {
+    //
+    // `alarm` ({ key, title, adopt, onDismiss }) additionally mirrors the countdown as a system
+    // alarm in the iOS app (see NativeAlarm); in a browser it does nothing. `native` then means
+    // the OS is doing the ringing, so the caller skips its in-app chime; stopAlarm() silences it.
+    // `adopt`: on mount, re-attach to the alarm a previous page load scheduled (the countdown was
+    // restored live or paused); otherwise any alarm left under this key is cancelled. onDismiss
+    // runs when the user stops or removes the alarm from the system UI instead of the app.
+    function useCountdown(onExpire, initial = 0, deadline = null, alarm = null) {
       const live = deadline && deadline > Date.now() ? deadline : null;
       const [remaining, setRemaining] = useState(() => (live ? Math.max(0, Math.round((live - Date.now()) / 1000)) : initial));
       const [running, setRunning] = useState(!!live);
       const endRef = useRef(live);            // ms deadline while running; null when paused/idle
       const onExpireRef = useRef(onExpire);
       onExpireRef.current = onExpire;
+
+      const alarmRef = useRef(alarm);
+      alarmRef.current = alarm;
+      const alarmKey = alarm ? alarm.key : null;
+      const id = useMemo(() => (NativeAlarm && alarmKey ? alarmId(alarmKey) : null), [alarmKey]);
+      const [native, setNative] = useState(false);
+      const gen = useRef(0);                  // drops a schedule result that a later start/reset superseded
+      const dismissed = useCallback(() => {
+        gen.current++; setNative(false);
+        const a = alarmRef.current; if (a && a.onDismiss) a.onDismiss();
+      }, []);
+      const arm = useCallback((secs, title) => {
+        if (!id) return;
+        const g = ++gen.current; setNative(false);
+        NativeAlarm.schedule(id, secs, title || alarmRef.current.title, dismissed)
+          .then((ok) => { if (gen.current === g) setNative(ok); });
+      }, [id, dismissed]);
+      const stopAlarm = useCallback(() => {
+        if (!id) return;
+        gen.current++; setNative(false); NativeAlarm.cancel(id);
+      }, [id]);
+      useEffect(() => {
+        if (!id) return;
+        if (!alarmRef.current.adopt) { NativeAlarm.cancel(id); return; }
+        const g = gen.current;
+        NativeAlarm.adopt(id, dismissed).then((ok) => { if (ok && gen.current === g) setNative(true); });
+      }, [id, dismissed]);
 
       const sync = useCallback(() => {
         if (endRef.current == null) return;
@@ -610,23 +660,29 @@
         };
       }, [running, sync]);
 
-      const start = useCallback((secs) => { endRef.current = Date.now() + secs * 1000; setRemaining(secs); setRunning(true); }, []);
+      const start = useCallback((secs, title) => {
+        endRef.current = Date.now() + secs * 1000; setRemaining(secs); setRunning(true); arm(secs, title);
+      }, [arm]);
       const pause = useCallback(() => {
         if (endRef.current == null) return;
         const r = Math.max(0, Math.round((endRef.current - Date.now()) / 1000));
         endRef.current = null; setRemaining(r); setRunning(false);
-      }, []);
+        if (id) NativeAlarm.pause(id);
+      }, [id]);
       const resume = useCallback(() => {
         setRemaining((r) => { if (r > 0) { endRef.current = Date.now() + r * 1000; setRunning(true); } return r; });
-      }, []);
-      const reset = useCallback((secs) => { endRef.current = null; setRunning(false); setRemaining(secs != null ? secs : 0); }, []);
+        if (id) NativeAlarm.resume(id);
+      }, [id]);
+      const reset = useCallback((secs) => {
+        endRef.current = null; setRunning(false); setRemaining(secs != null ? secs : 0); stopAlarm();
+      }, [stopAlarm]);
 
-      return { remaining, running, start, pause, resume, reset, endRef };
+      return { remaining, running, start, pause, resume, reset, endRef, native, stopAlarm };
     }
 
     // Timer with an optional duration picker: chevrons cycle presets (and an extra "custom" slot),
     // and fade out once the timer is running.
-    function StepTimer({ presets = [5], custom = false, storeKey = null }) {
+    function StepTimer({ presets = [5], custom = false, storeKey = null, alarmTitle = "Timer" }) {
       const [saved] = useState(() => (storeKey ? loadPanel(storeKey) : null));
       // seed the duration straight from storage so the first paint is already correct
       const [sel, setSel] = useState(() => {
@@ -642,8 +698,12 @@
       // A countdown still running when the page was discarded picks up against its original
       // deadline. One that had already elapsed comes back idle rather than alarming on arrival —
       // the sit is long over, and a chime out of nowhere would only startle.
-      const { remaining, running, start, pause, resume, reset: resetTimer, endRef } =
-        useCountdown(() => setAlarming(true), seconds, saved && saved.endAt);
+      const { remaining, running, start, pause, resume, reset: resetTimer, endRef, native } =
+        useCountdown(() => setAlarming(true), seconds, saved && saved.endAt, {
+          key: storeKey || "step-timer", title: alarmTitle,
+          adopt: !!(saved && saved.endAt > Date.now()),
+          onDismiss: () => { setAlarming(false); resetTimer(seconds); },
+        });
 
       useEffect(() => {
         if (!storeKey) return;
@@ -652,12 +712,13 @@
 
       // while idle, keep the countdown synced to the chosen duration
       useEffect(() => { if (!running && !alarming) resetTimer(seconds); }, [seconds, running, alarming, resetTimer]);
+      // in-app ring, unless a system alarm is already ringing for us (iOS app)
       useEffect(() => {
-        if (!alarming) return;
+        if (!alarming || native) return;
         chime(); let n = 0;
         const id = setInterval(() => { n += 1; if (n > 40) { clearInterval(id); setAlarming(false); return; } chime(); }, 1500);
         return () => clearInterval(id);
-      }, [alarming, chime]);
+      }, [alarming, native, chime]);
 
       const idle = !running && !alarming && remaining === seconds;
       const selectable = presets.length > 1;
@@ -729,11 +790,31 @@
       const { unlock, chime } = useAudio();
       const activeRef = useRef(null);
       activeRef.current = active;
-      const { remaining, running, start, pause, resume, reset: resetTimer, endRef } = useCountdown(() => {
+      const alarmingRef = useRef(null);
+      alarmingRef.current = alarming;
+      const sidesOf = useMemo(() => {
+        const m = {};
+        sections.forEach((sec) => sec.items.forEach((it) => { m[sec.section + "::" + itemName(it)] = itemSides(it); }));
+        return m;
+      }, [sections]);
+      const { remaining, running, start, pause, resume, reset: resetTimer, endRef, native, stopAlarm } = useCountdown(() => {
         const a = activeRef.current;
         if (a) setAlarming({ key: a.key, dur: a.dur });
         setActive(null);
-      }, (saved && saved.paused) || 0, saved && saved.endAt);
+      }, (saved && saved.paused) || 0, saved && saved.endAt, {
+        key: storeKey || "mobility", title: "Stretch",
+        adopt: !!(saved && saved.active && ((saved.endAt && saved.endAt > Date.now()) || saved.paused > 0)),
+        // Stopped from the Lock Screen: same as the in-app Stop (auto-checks the next side). That
+        // can arrive before the frozen page has noticed the hold ended, hence the deadline check.
+        // Removed mid-countdown instead: just clear the hold.
+        onDismiss: () => {
+          const a = activeRef.current, ring = alarmingRef.current;
+          const key = ring ? ring.key : a && a.key;
+          const finished = !!ring || (a && endRef.current != null && endRef.current <= Date.now() + 1000);
+          if (a) { setActive(null); resetTimer(0); }
+          if (finished && key) onStop(key, sidesOf[key]); else setAlarming(null);
+        },
+      });
 
       // endRef only moves on start/pause/resume, each of which flips `active` or `running`
       useEffect(() => {
@@ -745,19 +826,20 @@
         });
       }, [storeKey, done, active, running]);
 
+      // in-app ring, unless a system alarm is already ringing for us (iOS app)
       useEffect(() => {
-        if (!alarming) return;
+        if (!alarming || native) return;
         chime(); let n = 0;
         const id = setInterval(() => { n += 1; if (n > 40) { clearInterval(id); setAlarming(null); return; } chime(); }, 1500);
         return () => clearInterval(id);
-      }, [alarming, chime]);
+      }, [alarming, native, chime]);
 
       const onDur = useCallback((key, dur) => {
         unlock();
         setAlarming((a) => (a && a.key === key ? null : a));
         setActive((cur) => {
           if (cur && cur.key === key && cur.dur === dur) { running ? pause() : resume(); return cur; }
-          start(dur); return { key, dur };
+          start(dur, key.split("::").slice(1).join("::")); return { key, dur };
         });
       }, [unlock, running, pause, resume, start]);
       const onReset = useCallback((key) => {
@@ -766,6 +848,7 @@
       }, [resetTimer]);
       // Stop the ring AND auto-check the next side (right → left).
       const onStop = useCallback((key, sides) => {
+        stopAlarm();
         setAlarming((a) => (a && a.key === key ? null : a));
         setDone((d) => {
           const n = new Set(d);
@@ -773,7 +856,7 @@
           else n.add(key + "::x");
           return n;
         });
-      }, []);
+      }, [stopAlarm]);
       const toggleDone = useCallback((k) => {
         setDone((d) => { const n = new Set(d); n.has(k) ? n.delete(k) : n.add(k); return n; });
       }, []);
@@ -1173,7 +1256,7 @@
               {isStep && !isPanel && (
                 <div className="mr-stepwrap" key={mode + pos}>
                   <p className="mr-step">{stepText}</p>
-                  {isMeditate && <StepTimer presets={[1, 5, 10]} custom={true} storeKey={panelKey(mode, pos)} />}
+                  {isMeditate && <StepTimer presets={[1, 5, 10]} custom={true} storeKey={panelKey(mode, pos)} alarmTitle="Meditate" />}
                   {link && <a className="mr-link" href={link.href}>{link.label}</a>}
                 </div>
               )}

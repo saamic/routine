@@ -1,6 +1,6 @@
 // Morning Routine service worker — offline support.
 // Bump CACHE when the app shell changes to force an update.
-const CACHE = "routine-v31";
+const CACHE = "routine-v32";
 
 // Same-origin app shell — precached on install so the app opens offline.
 const SHELL = [

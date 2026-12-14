@@ -60,11 +60,12 @@ xcrun devicectl device info details --device "$ROUTINE_DEVICE_ID" --timeout 60 >
 log "re-signing (last success: ${age_days:+${age_days}d ago}${age_days:-never})"
 
 # Xcode reuses a cached profile until it expires, which would re-sign with the OLD expiry
-# date. Removing Routine's cached profile makes it fetch a fresh 7-day one.
+# date. Removing Routine's cached profiles (the app's and its extensions', e.g. the timer
+# Live Activity) makes it fetch fresh 7-day ones.
 shopt -s nullglob
 for f in "$PROFILES_DIR"/*.mobileprovision; do
   app_id=$(security cms -D -i "$f" 2>/dev/null | plutil -extract Entitlements.application-identifier raw - 2>/dev/null || true)
-  if [[ "$app_id" == *".$BUNDLE_ID" ]]; then
+  if [[ "$app_id" == *".$BUNDLE_ID" || "$app_id" == *".$BUNDLE_ID".* ]]; then
     rm -f "$f" && log "removed cached profile $(basename "$f")"
   fi
 done

@@ -47,6 +47,26 @@ native app.
 App ID: `co.gatho.routine`. Set your signing team in Xcode (App target → Signing & Capabilities)
 before running on a device.
 
+## Background timers (iOS AlarmKit + Live Activity)
+
+The WebView's JS freezes when the app is backgrounded, so on iOS 26+ each step timer is mirrored
+as a system AlarmKit timer: it counts down on the Lock Screen / Dynamic Island and rings like the
+Clock app, silent mode included.
+
+- `../index.html` → `useCountdown(…, alarm)` drives it through `window.RoutineNativeAlarm`; that
+  global is absent in a browser, so the PWA is unaffected. While a system alarm is ringing, the
+  in-app chime is skipped. Stopping it from the Lock Screen runs the in-app Stop path (mobility
+  auto-checks the next side).
+- `src/native-shim.js` defines `window.RoutineNativeAlarm` (serialises calls per alarm id; detects
+  system-UI dismissals from the plugin's `alarmsChanged` events).
+- `ios/App/App/RoutineAlarmPlugin.swift`: the Capacitor plugin (`RoutineAlarm`), registered by
+  `RoutineBridgeViewController`. AlarmKit is weak-linked, so the app still runs on iOS 16–25.
+- `ios/App/RoutineTimerWidget/`: widget extension (iOS 26) drawing the Live Activity, with no buttons
+  on purpose (the web UI owns timer state). `ios/App/Shared/RoutineAlarmMetadata.swift` is compiled
+  into both targets.
+
+Sound is the default system alarm sound. Android still uses the in-app chime.
+
 ## Automatic re-signing (free Apple account)
 
 A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebuilds and reinstalls

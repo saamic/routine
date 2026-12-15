@@ -1,0 +1,38 @@
+{
+  "name": "routine-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Electron (macOS/Windows/Linux) build of the Routine PWA. Source of truth stays ../index.html.",
+  "author": "Saam Shahrokhi",
+  "main": "main.js",
+  "scripts": {
+    "build": "npm --prefix ../native install --no-audit --no-fund && node ../native/scripts/build-web.mjs www",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "build": {
+    "appId": "co.gatho.routine",
+    "productName": "Routine",
+    "files": ["main.js", "www/**/*"],
+    "directories": { "output": "dist" },
+    "icon": "../icon-512.png",
+    "mac": {
+      "category": "public.app-category.lifestyle",
+      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": { "target": "nsis" },
+    "linux": { "target": "AppImage", "category": "Utility" }
+  }
+}

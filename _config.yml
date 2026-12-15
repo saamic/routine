@@ -1,5 +1,6 @@
 # GitHub Pages (Jekyll) build settings. The site is just the PWA at the repo root.
-# native/ is the Capacitor iOS/Android project and must never be published to the site.
+# native/ (Capacitor iOS/Android) and desktop/ (Electron) must never be published to the site.
 exclude:
   - native
+  - desktop
   - _config.yml

@@ -29,7 +29,8 @@
     "mac": {
       "category": "public.app-category.lifestyle",
       "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
-      "identity": "-"
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": { "target": "nsis" },
     "linux": { "target": "AppImage", "category": "Utility" }

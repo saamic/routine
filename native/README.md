@@ -67,6 +67,11 @@ Clock app, silent mode included.
 
 Sound is the default system alarm sound. Android still uses the in-app chime.
 
+The toggle at the top left of the first page (iOS app only) switches timers to a plain local
+notification instead ("Notification" vs "Alarm", saved in `localStorage["routine-timer-alert"]`).
+Notification mode also works on iOS 16–25, and alarm mode falls back to it when AlarmKit is
+unavailable or denied. While the app is open, the in-app chime rings and no banner is shown.
+
 ## Automatic re-signing (free Apple account)
 
 A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebuilds and reinstalls

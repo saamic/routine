@@ -140,6 +140,7 @@
     // opening button label per mode: morning = mantra, night = a gentle "Relax"
     const MANTRA = { morning: "Keep calm, analyze, and optimize", night: "Relax" };
     const MODE_KEY = "routine-mode";
+    const ALERT_KEY = "routine-timer-alert";   // iOS app: "alarm" (AlarmKit) or "notify" (notification)
     const progKey = (m) => `routine-progress-${m}`;
 
     // Per-step scratch state (checklist ticks, a running hold timer, a chosen duration). iOS
@@ -238,6 +239,14 @@
       border-radius:999px; color:var(--sub); transition:color 160ms ease, transform 200ms ease;
     }
     .mr-theme:hover{ color:var(--txt); transform:rotate(12deg); }
+    .mr-alert{
+      position:absolute; top:calc(1rem + env(safe-area-inset-top)); left:calc(1.1rem + env(safe-area-inset-left)); z-index:5;
+      appearance:none; border:none; background:none; cursor:pointer; padding:.45rem .6rem; border-radius:999px;
+      display:flex; align-items:center; gap:.35rem; font:inherit; font-size:.8rem; line-height:1; letter-spacing:.02em;
+      color:var(--sub); transition:color 160ms ease;
+    }
+    .mr-alert:hover{ color:var(--txt); }
+    .mr-alert-ico{ font-size:1rem; }
     .mr-top{ min-height:3.2rem; flex:0 0 auto; }
     .mr-eyebrow-row{ display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.85rem; }
     .mr-eyebrow{ font-size:.78rem; letter-spacing:.13em; text-transform:uppercase; color:var(--sub); }
@@ -321,7 +330,7 @@
     .mr-ghost{ appearance:none; border:none; background:none; cursor:pointer; font-family:inherit; font-size:.95rem;
       color:var(--ghost); padding:.5rem .9rem; border-radius:999px; transition:color 160ms ease; }
     .mr-ghost:hover{ color:var(--txt); }
-    .mr-btn:focus-visible, .mr-ghost:focus-visible, .mr-theme:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; }
+    .mr-btn:focus-visible, .mr-ghost:focus-visible, .mr-theme:focus-visible, .mr-alert:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; }
 
     /* review-step deeplink button */
     .mr-stepwrap{ display:flex; flex-direction:column; align-items:center; }
@@ -484,7 +493,7 @@
     @keyframes scene-in{ from{opacity:0;} to{opacity:1;} }
     @keyframes hill-rise{ from{transform:translateY(42px);} to{transform:translateY(0);} }
     @media (prefers-reduced-motion: reduce){
-      .mr-root,.mr-fill,.mr-btn,.mr-theme,.cta{ transition:none; }
+      .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
       .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.scene,.scene *{ animation:none; }
     }
@@ -599,8 +608,9 @@
     // deadline right back out.
     //
     // `alarm` ({ key, title, adopt, onDismiss }) additionally mirrors the countdown as a system
-    // alarm in the iOS app (see NativeAlarm); in a browser it does nothing. `native` then means
-    // the OS is doing the ringing, so the caller skips its in-app chime; stopAlarm() silences it.
+    // alarm, or a notification if the timer-alert toggle says so, in the iOS app (see NativeAlarm);
+    // in a browser it does nothing. `native` means an AlarmKit alarm is doing the ringing, so the
+    // caller skips its in-app chime; stopAlarm() silences it.
     // `adopt`: on mount, re-attach to the alarm a previous page load scheduled (the countdown was
     // restored live or paused); otherwise any alarm left under this key is cancelled. onDismiss
     // runs when the user stops or removes the alarm from the system UI instead of the app.
@@ -617,6 +627,9 @@
       const alarmKey = alarm ? alarm.key : null;
       const id = useMemo(() => (NativeAlarm && alarmKey ? alarmId(alarmKey) : null), [alarmKey]);
       const [native, setNative] = useState(false);
+      const remainingRef = useRef(remaining);
+      remainingRef.current = remaining;
+      const titleRef = useRef(null);          // title of the last start(), reused on resume
       const gen = useRef(0);                  // drops a schedule result that a later start/reset superseded
       const dismissed = useCallback(() => {
         gen.current++; setNative(false);
@@ -625,7 +638,8 @@
       const arm = useCallback((secs, title) => {
         if (!id) return;
         const g = ++gen.current; setNative(false);
-        NativeAlarm.schedule(id, secs, title || alarmRef.current.title, dismissed)
+        titleRef.current = title || alarmRef.current.title;
+        NativeAlarm.schedule(id, secs, titleRef.current, dismissed)
           .then((ok) => { if (gen.current === g) setNative(ok); });
       }, [id, dismissed]);
       const stopAlarm = useCallback(() => {
@@ -670,9 +684,14 @@
         if (id) NativeAlarm.pause(id);
       }, [id]);
       const resume = useCallback(() => {
-        setRemaining((r) => { if (r > 0) { endRef.current = Date.now() + r * 1000; setRunning(true); } return r; });
-        if (id) NativeAlarm.resume(id);
-      }, [id]);
+        const r = remainingRef.current;
+        if (r <= 0) return;
+        endRef.current = Date.now() + r * 1000; setRunning(true);
+        if (!id) return;
+        const g = ++gen.current;
+        NativeAlarm.resume(id, r, titleRef.current || alarmRef.current.title, dismissed)
+          .then((ok) => { if (gen.current === g) setNative(ok); });
+      }, [id, dismissed]);
       const reset = useCallback((secs) => {
         endRef.current = null; setRunning(false); setRemaining(secs != null ? secs : 0); stopAlarm();
       }, [stopAlarm]);
@@ -710,8 +729,11 @@
         savePanel(storeKey, { sel, customSec, endAt: running ? endRef.current : null });
       }, [storeKey, sel, customSec, running]);
 
-      // while idle, keep the countdown synced to the chosen duration
-      useEffect(() => { if (!running && !alarming) resetTimer(seconds); }, [seconds, running, alarming, resetTimer]);
+      // while idle, keep the countdown synced to the chosen duration (not on pause: that would
+      // throw away the time left)
+      const idleRef = useRef(true);
+      idleRef.current = !running && !alarming;
+      useEffect(() => { if (idleRef.current) resetTimer(seconds); }, [seconds, resetTimer]);
       // in-app ring, unless a system alarm is already ringing for us (iOS app)
       useEffect(() => {
         if (!alarming || native) return;
@@ -1092,6 +1114,14 @@
         setTimeout(() => setLaunching(false), 340);
       }, [go]);
 
+      const [timerAlert, setTimerAlert] = useState(() => {
+        try { return localStorage.getItem(ALERT_KEY) === "notify" ? "notify" : "alarm"; } catch (e) { return "alarm"; }
+      });
+      useEffect(() => { if (NativeAlarm) NativeAlarm.setMode(timerAlert); }, [timerAlert]);
+      const toggleAlert = useCallback(() => {
+        setTimerAlert((a) => { const next = a === "notify" ? "alarm" : "notify"; try { localStorage.setItem(ALERT_KEY, next); } catch (e) {} return next; });
+      }, []);
+
       const toggleMode = useCallback(() => {
         setMode((m) => { const next = m === "night" ? "morning" : "night"; try { localStorage.setItem(MODE_KEY, next); } catch (e) {} return next; });
       }, []);
@@ -1218,6 +1248,13 @@
           <style>{CSS}</style>
           {isDone && <Scene theme={theme} />}
           <div className="mr-frame">
+            {isIntro && NativeAlarm && (
+              <button className="mr-alert" onClick={toggleAlert}
+                aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
+                <span className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
+                {timerAlert === "notify" ? "Notification" : "Alarm"}
+              </button>
+            )}
             {isIntro && (
               <button className="mr-theme" onClick={toggleMode} aria-label="Switch between morning and night routine">
                 {mode === "night" ? "☀" : "☾"}

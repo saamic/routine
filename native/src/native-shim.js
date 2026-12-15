@@ -4,16 +4,23 @@
 // The app code in ../index.html calls the standard APIs unchanged; this file swaps the
 // implementations underneath when running inside the native shell.
 //   - window.RoutineNativeAlarm (iOS only): system timers via AlarmKit, so the step timers ring
-//     and show on the Lock Screen while the app is backgrounded (the WebView's JS is frozen then).
+//     and show on the Lock Screen while the app is backgrounded (the WebView's JS is frozen then),
+//     or plain local notifications if the user picks that with the toggle on the first page.
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import { KeepAwake } from "@capacitor-community/keep-awake";
 
 // Backed by ios/App/App/RoutineAlarmPlugin.swift. index.html's useCountdown drives it:
-//   schedule(id, seconds, title, onDismiss) → Promise<boolean> (false = unavailable/denied: the
-//     page keeps ringing in-app instead). onDismiss fires if the user stops the alarm from the
-//     system UI (Lock Screen, Dynamic Island, the ringing alert) rather than in the app.
-//   pause(id) / resume(id) / cancel(id): cancel also silences one that is ringing.
+//   setMode("alarm" | "notify"): how timers started from now on alert the user. "notify" asks for
+//     notification permission right away, so the prompt doesn't appear mid-timer.
+//   schedule(id, seconds, title, onDismiss) → Promise<boolean>: true = an AlarmKit alarm will ring,
+//     so the page skips its own chime. false = a notification was scheduled instead (notify mode,
+//     or AlarmKit unavailable/denied) and the page still chimes while it is open. onDismiss fires
+//     if the user stops the alarm from the system UI (Lock Screen, Dynamic Island, the ringing
+//     alert) rather than in the app.
+//   pause(id) / cancel(id): cancel also silences one that is ringing.
+//   resume(id, seconds, title, onDismiss) → Promise<boolean>: like schedule's result. A timer
+//     paused under the other mode is re-created in the current one.
 //   adopt(id, onDismiss) → Promise<boolean>: re-attach to an alarm scheduled before a page reload.
 // Calls for the same id run strictly in order, so a quick Start → Reset can't leave an alarm
 // behind (the cancel would otherwise land before the schedule finished).
@@ -38,17 +45,47 @@ if (Capacitor.getPlatform() === "ios") {
   RoutineAlarm.addListener("alarmsChanged", (e) => reconcile(e.alarms));
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
 
+  let mode = "alarm";
+  const unnotify = (id) => RoutineAlarm.unnotify({ id }).catch(() => {});
+  const notify = (id, seconds, title) => RoutineAlarm.notify({ id, seconds, title }).catch(() => {});
+  const cancelAlarm = (id) => { mine.delete(id); return RoutineAlarm.cancel({ id }).catch(() => {}); };
+  // Replaces whatever is scheduled under id (alarm or notification) with one in the current mode.
+  const arm = async (id, seconds, title, onDismiss) => {
+    mine.delete(id);   // replacing it ourselves is not a dismissal
+    await unnotify(id);
+    if (mode === "alarm") {
+      try {
+        await RoutineAlarm.schedule({ id, seconds, title });
+        mine.set(id, onDismiss);
+        return true;
+      } catch (e) {}
+    } else {
+      await RoutineAlarm.cancel({ id }).catch(() => {});
+    }
+    await notify(id, seconds, title);
+    return false;
+  };
+  const isAlarm = async (id) => {
+    try { const { alarms } = await RoutineAlarm.list(); return (alarms || []).some((a) => norm(a.id) === id); }
+    catch (e) { return false; }
+  };
+
   window.RoutineNativeAlarm = {
-    schedule: (id, seconds, title, onDismiss) => serial(norm(id), async () => {
+    setMode: (m) => {
+      mode = m === "notify" ? "notify" : "alarm";
+      if (mode === "notify") RoutineAlarm.authorizeNotifications().catch(() => {});
+    },
+    schedule: (id, seconds, title, onDismiss) => serial(norm(id), () => arm(norm(id), seconds, title, onDismiss)),
+    // A paused notification is simply removed; resume schedules a new one for the time left.
+    pause: (id) => serial(norm(id), () => Promise.all([unnotify(norm(id)), RoutineAlarm.pause({ id: norm(id) }).catch(() => {})])),
+    resume: (id, seconds, title, onDismiss) => serial(norm(id), async () => {
       id = norm(id);
-      mine.delete(id);   // replacing it ourselves is not a dismissal
-      try { await RoutineAlarm.schedule({ id, seconds, title }); } catch (e) { return false; }
-      mine.set(id, onDismiss);
-      return true;
+      if (mode === "alarm" && (await isAlarm(id))) {
+        try { await RoutineAlarm.resume({ id }); mine.set(id, onDismiss); return true; } catch (e) {}
+      }
+      return arm(id, seconds, title, onDismiss);
     }),
-    pause: (id) => serial(norm(id), () => RoutineAlarm.pause({ id: norm(id) }).catch(() => {})),
-    resume: (id) => serial(norm(id), () => RoutineAlarm.resume({ id: norm(id) }).catch(() => {})),
-    cancel: (id) => serial(norm(id), () => { mine.delete(norm(id)); return RoutineAlarm.cancel({ id: norm(id) }).catch(() => {}); }),
+    cancel: (id) => serial(norm(id), () => Promise.all([unnotify(norm(id)), cancelAlarm(norm(id))])),
     adopt: (id, onDismiss) => serial(norm(id), async () => {
       id = norm(id);
       try {

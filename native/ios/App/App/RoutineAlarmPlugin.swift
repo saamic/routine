@@ -1,6 +1,7 @@
 import AlarmKit
 import Capacitor
 import SwiftUI
+import UserNotifications
 
 /// Registers the app's own plugins with the bridge (CapacitorView creates this, not the stock
 /// CAPBridgeViewController).
@@ -17,6 +18,10 @@ public class RoutineBridgeViewController: CAPBridgeViewController {
 ///
 /// JS side: native/src/native-shim.js (window.RoutineNativeAlarm). It learns that the user
 /// stopped an alarm from the system UI when the alarm drops out of "alarmsChanged".
+///
+/// notify / unnotify are the alternative the user can pick on the first page: a plain local
+/// notification when the timer ends (any iOS version). While the app is open, Capacitor's
+/// notification delegate shows nothing and the page chimes itself.
 @objc(RoutineAlarmPlugin)
 public class RoutineAlarmPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "RoutineAlarmPlugin"
@@ -27,6 +32,9 @@ public class RoutineAlarmPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "resume", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "authorizeNotifications", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notify", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unnotify", returnType: CAPPluginReturnPromise),
     ]
 
     private var updatesTask: Task<Void, Never>?
@@ -100,6 +108,51 @@ public class RoutineAlarmPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func list(_ call: CAPPluginCall) {
         guard #available(iOS 26.0, *) else { return call.resolve(["alarms": []]) }
         call.resolve(["alarms": Self.describe((try? AlarmManager.shared.alarms) ?? [])])
+    }
+
+    /// Resolves { granted: Bool }, asking the user the first time.
+    @objc func authorizeNotifications(_ call: CAPPluginCall) {
+        Task { call.resolve(["granted": await Self.notificationsAllowed()]) }
+    }
+
+    /// { id: UUID string, seconds: number, title: string }. Replaces any notification with the same id.
+    @objc func notify(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), let seconds = call.getDouble("seconds"), seconds > 0 else {
+            return call.reject("id and seconds are required")
+        }
+        let content = UNMutableNotificationContent()
+        content.title = call.getString("title") ?? "Timer"
+        content.body = "Time's up"
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
+        let request = UNNotificationRequest(identifier: Self.notificationID(id), content: content, trigger: trigger)
+        Task {
+            guard await Self.notificationsAllowed() else {
+                return call.reject("Notifications are turned off for Routine in Settings", "DENIED")
+            }
+            do { try await UNUserNotificationCenter.current().add(request); call.resolve() }
+            catch { call.reject("Couldn't schedule the notification", nil, error) }
+        }
+    }
+
+    /// Removes a pending or already-delivered notification. Resolves either way.
+    @objc func unnotify(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else { return call.resolve() }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.notificationID(id)])
+        center.removeDeliveredNotifications(withIdentifiers: [Self.notificationID(id)])
+        call.resolve()
+    }
+
+    private static func notificationID(_ id: String) -> String { "timer-\(id.uppercased())" }
+
+    private static func notificationsAllowed() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral: return true
+        case .notDetermined: return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        default: return false
+        }
     }
 
     private func alarmID(_ call: CAPPluginCall) -> UUID? {

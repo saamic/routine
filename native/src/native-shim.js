@@ -6,6 +6,8 @@
 //   - window.RoutineNativeAlarm (iOS only): system timers via AlarmKit, so the step timers ring
 //     and show on the Lock Screen while the app is backgrounded (the WebView's JS is frozen then),
 //     or plain local notifications if the user picks that with the toggle on the first page.
+//   - window.RoutineSync (iOS only): Wi-Fi link to the Mac app. desktop/preload.js defines the same
+//     object there; index.html's Sync decides what goes over it.
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import { KeepAwake } from "@capacitor-community/keep-awake";
@@ -95,6 +97,26 @@ if (Capacitor.getPlatform() === "ios") {
         return true;
       } catch (e) { return false; }
     }),
+  };
+}
+
+// Backed by ios/App/App/RoutineSyncPlugin.swift.
+//   on(cb): cb({ type: "state", status, code?, peer? }) and cb({ type: "message", data }).
+//     Statuses are listed in desktop/sync.js.
+//   start() / pair() / confirm() / cancel() / unpair() / send(string)
+if (Capacitor.getPlatform() === "ios") {
+  const Link = registerPlugin("RoutineSync");
+  const listeners = new Set();
+  const emit = (e) => listeners.forEach((cb) => cb(e));
+  Link.addListener("state", (s) => emit({ type: "state", ...s }));
+  Link.addListener("message", (m) => emit({ type: "message", data: m.data }));
+  const call = (name, args) => { Link[name](args).catch(() => {}); };
+  window.RoutineSync = {
+    role: "phone",
+    on: (cb) => { listeners.add(cb); },
+    start: () => { Link.start().then((s) => emit({ type: "state", ...s })).catch(() => {}); },
+    pair: () => call("pair"), confirm: () => call("confirm"), cancel: () => call("cancel"), unpair: () => call("unpair"),
+    send: (data) => call("send", { data }),
   };
 }
 

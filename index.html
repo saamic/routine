@@ -152,19 +152,143 @@
       if (!k) return null;
       try { const s = JSON.parse(localStorage.getItem(k)); return s && s.day === routineDay() ? s : null; } catch (e) { return null; }
     }
-    function savePanel(k, v) {
+    // `quiet`: housekeeping rather than something the user did, so it never overrides the other device.
+    function savePanel(k, v, quiet = false) {
       if (!k) return;
-      try { localStorage.setItem(k, JSON.stringify({ ...v, day: routineDay() })); } catch (e) {}
+      const s = JSON.stringify({ ...v, day: routineDay() });
+      try { if (localStorage.getItem(k) === s) return; } catch (e) {}
+      Sync.put(k, s, !quiet);
     }
-    function dropPanels(m) {
+    function dropPanels(m, when = () => true) {
       try {
         const pre = `routine-panel-${m}-`;
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
-          if (k && k.indexOf(pre) === 0) localStorage.removeItem(k);
+          if (k && k.indexOf(pre) === 0 && when(k)) { localStorage.removeItem(k); Sync.forget(k); }
         }
       } catch (e) {}
     }
+
+    // Wi-Fi sync between the Mac and iPhone apps. window.RoutineSync is the link (desktop/preload.js,
+    // native/src/native-shim.js); it is absent in a browser, where put() is a plain localStorage write.
+    // The unit of sync is a localStorage record: the mode, each mode's progress, each step's panel.
+    // Every record the user changes is stamped, and the newest stamp wins, record by record. Each
+    // connection starts with both sides swapping everything they have for today.
+    // Deliberately not stamped: the stopwatch's once-a-second saves (both devices count on their own)
+    // and `quiet` panel writes. Either would make an idle device look like the latest one.
+    const SyncLink = window.RoutineSync || null;
+    const STAMPS_KEY = "routine-sync-stamps";
+    const RING_FRESH_MS = 60000;   // a ring older than this is over; don't start it on the other device
+    const Sync = (() => {
+      const subs = new Map();        // key → Set of cb(next, prev), both parsed
+      const mirrored = new Set();    // panels last written by the other device and not yet picked up
+      const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+      const parse = (s) => { try { return JSON.parse(s); } catch (e) { return null; } };
+      const stamps = (SyncLink && parse(get(STAMPS_KEY))) || {};
+      const saveStamps = () => { try { localStorage.setItem(STAMPS_KEY, JSON.stringify(stamps)); } catch (e) {} };
+      const write = (k, s) => { try { localStorage.setItem(k, s); } catch (e) {} };
+      const progressOf = (k) => parse(get(progKey(k.split("-")[2]))) || {};
+      const isPanel = (k) => /^routine-panel-(morning|night)-\d+$/.test(k);
+      const isProgress = (k) => k === progKey("morning") || k === progKey("night");
+      let last = Object.values(stamps).reduce((a, b) => Math.max(a, b), 0);
+      const now = () => (last = Math.max(Date.now(), last + 1));   // never behind a stamp we've seen
+      // Records from before sync have no stamp: rank a run in progress by when it was last alive, and
+      // otherwise let the phone's copy win the first exchange.
+      const stampOf = (k) => {
+        if (stamps[k]) return stamps[k];
+        const s = get(k);
+        if (s == null) return 0;
+        const r = isProgress(k) ? parse(s) : null;
+        return r && r.pos > 0 && r.day === routineDay() && r.at ? r.at : SyncLink && SyncLink.role === "phone" ? 2 : 1;
+      };
+      let connected = false;
+      const send = (m) => { if (connected) SyncLink.send(JSON.stringify(m)); };
+      const put = (k, s, stamp) => {
+        write(k, s);
+        if (!SyncLink || !stamp) return;
+        stamps[k] = now(); saveStamps();
+        send({ items: { [k]: { ts: stamps[k], v: s } } });
+      };
+      const snapshot = () => {
+        const items = {};
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k !== MODE_KEY && !isProgress(k) && !isPanel(k)) continue;
+          const v = get(k);
+          if (k !== MODE_KEY && (parse(v) || {}).day !== routineDay()) continue;
+          items[k] = { ts: stampOf(k), v };
+        }
+        return items;
+      };
+      const apply = (items) => {
+        const changed = [];
+        const take = (k, next) => {
+          const { ts, v } = items[k];
+          changed.push([k, next, parse(get(k))]);
+          write(k, v); stamps[k] = ts; last = Math.max(last, ts);
+        };
+        const newer = (k) => { const it = items[k]; return !!it && Number.isFinite(it.ts) && typeof it.v === "string" && it.ts > stampOf(k); };
+        if (newer(MODE_KEY) && STEPS_BY_MODE[items[MODE_KEY].v]) take(MODE_KEY, items[MODE_KEY].v);
+        // Progress before panels: a restart (resetAt) clears that run's panels, here and in `items`.
+        for (const m of Object.keys(STEPS_BY_MODE)) {
+          const k = progKey(m);
+          if (!newer(k)) continue;
+          const next = parse(items[k].v);
+          if (!next || next.day !== routineDay()) continue;
+          const before = progressOf(k).resetAt;
+          take(k, next);
+          if (next.resetAt && next.resetAt !== before) dropPanels(m, (p) => stampOf(p) <= next.resetAt);
+        }
+        for (const k of Object.keys(items)) {
+          if (!isPanel(k) || !newer(k) || items[k].ts <= (progressOf(k).resetAt || 0)) continue;
+          const next = parse(items[k].v);
+          if (!next || next.day !== routineDay()) continue;
+          mirrored.add(k); take(k, next);
+        }
+        if (!changed.length) return;
+        saveStamps();
+        changed.forEach(([k, next, prev]) => (subs.get(k) || []).forEach((cb) => cb(next, prev)));
+      };
+      let state = { status: "unpaired" };
+      const watchers = new Set();
+      const init = () => {
+        if (!SyncLink) return;
+        SyncLink.on((e) => {
+          if (e.type === "message") {
+            const m = parse(e.data);
+            if (!m || !m.items) return;
+            apply(m.items);
+            if (m.want) send({ items: snapshot() });
+            return;
+          }
+          const was = connected;
+          state = { status: e.status, code: e.code, peer: e.peer };
+          connected = e.status === "connected";
+          if (connected && !was) send({ items: snapshot(), want: true });
+          watchers.forEach((cb) => cb(state));
+        });
+        SyncLink.start();
+      };
+      return {
+        put, now, init,
+        forget: (k) => { delete stamps[k]; },
+        subscribe: (k, cb) => {
+          if (!subs.has(k)) subs.set(k, new Set());
+          subs.get(k).add(cb);
+          return () => { subs.get(k).delete(cb); };
+        },
+        takeMirrored: (k) => mirrored.delete(k),
+        getState: () => state,
+        watch: (cb) => { watchers.add(cb); return () => { watchers.delete(cb); }; },
+      };
+    })();
+    // Runs cb(next, prev) when the other device changes this record.
+    function useSynced(key, cb) {
+      const ref = useRef(cb);
+      ref.current = cb;
+      useEffect(() => (key ? Sync.subscribe(key, (next, prev) => ref.current(next, prev)) : undefined), [key]);
+    }
+    const freshRing = (r) => (r && Date.now() - r.at < RING_FRESH_MS ? r : null);
 
     // Deep links — open the native apps.
     const EN_UID = "27366594", EN_SHARD = "s222";
@@ -214,7 +338,7 @@
 
     .mr-root{
       --txt:#26333F; --sub:#6B7885; --accent:#35695E; --accentH:#2C5A50;
-      --btnTxt:#FBFAF7; --track:rgba(38,51,63,.13); --ghost:#8A96A1;
+      --card:#FBFAF7; --btnTxt:#FBFAF7; --track:rgba(38,51,63,.13); --ghost:#8A96A1;
       --rowBorder:rgba(38,51,63,.12); --chipBg:rgba(53,105,94,.10); --chipTxt:#35695E; --shadow:rgba(38,51,63,.14);
       --hill1:#6E9E90; --hill2:#3F776B; --hill3:#2C5A50; /* solid, back→front, atmospheric */
       height:100dvh; width:100%; display:flex; justify-content:center; color:var(--txt);
@@ -223,7 +347,7 @@
     }
     .mr-root[data-theme="dark"]{
       --txt:#E8EDF1; --sub:#9AA7B2; --accent:#55988A; --accentH:#66A99B;
-      --btnTxt:#0E1519; --track:rgba(232,237,241,.15); --ghost:#7E8A94;
+      --card:#1B222D; --btnTxt:#0E1519; --track:rgba(232,237,241,.15); --ghost:#7E8A94;
       --rowBorder:rgba(232,237,241,.12); --chipBg:rgba(85,152,138,.16); --chipTxt:#7FC3B4; --shadow:rgba(0,0,0,.35);
       --hill1:#2E4A44; --hill2:#24413B; --hill3:#1B322D;
     }
@@ -239,14 +363,22 @@
       border-radius:999px; color:var(--sub); transition:color 160ms ease, transform 200ms ease;
     }
     .mr-theme:hover{ color:var(--txt); transform:rotate(12deg); }
+    .mr-corner{ position:absolute; top:calc(1rem + env(safe-area-inset-top)); left:calc(1.1rem + env(safe-area-inset-left)); z-index:6; display:flex; }   /* above .mr-theme, for the sync sheet */
     .mr-alert{
-      position:absolute; top:calc(1rem + env(safe-area-inset-top)); left:calc(1.1rem + env(safe-area-inset-left)); z-index:5;
       appearance:none; border:none; background:none; cursor:pointer; padding:.45rem .6rem; border-radius:999px;
       display:flex; align-items:center; gap:.35rem; font:inherit; font-size:.8rem; line-height:1; letter-spacing:.02em;
       color:var(--sub); transition:color 160ms ease;
     }
     .mr-alert:hover{ color:var(--txt); }
     .mr-alert-ico{ font-size:1rem; }
+    .sync-scrim{ position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:1.6rem;
+      background:rgba(0,0,0,.35); animation:mr-fadein 160ms ease both; }
+    .sync-card{ box-sizing:border-box; width:100%; max-width:20rem; padding:1.6rem 1.4rem 1.1rem; border-radius:1.2rem; text-align:center;
+      background:var(--card); box-shadow:0 12px 40px var(--shadow); }
+    .sync-title{ font-family:'Fraunces',Georgia,serif; font-size:1.3rem; margin:0 0 .6rem; }
+    .sync-text{ font-size:.92rem; line-height:1.5; color:var(--sub); margin:0 0 1.1rem; }
+    .sync-code{ font-size:2.1rem; font-variant-numeric:tabular-nums; letter-spacing:.08em; margin:0 0 .8rem; }
+    .sync-btns{ display:flex; flex-direction:column; align-items:center; gap:.3rem; }
     .mr-top{ min-height:3.2rem; flex:0 0 auto; }
     .mr-eyebrow-row{ display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.85rem; }
     .mr-eyebrow{ font-size:.78rem; letter-spacing:.13em; text-transform:uppercase; color:var(--sub); }
@@ -614,6 +746,9 @@
     // `adopt`: on mount, re-attach to the alarm a previous page load scheduled (the countdown was
     // restored live or paused); otherwise any alarm left under this key is cancelled. onDismiss
     // runs when the user stops or removes the alarm from the system UI instead of the app.
+    // `mirrored`: on mount, the countdown came from the other device (see Sync), so this one has no
+    // alarm for it yet. mirror() does the same for a timer that is already on screen. onExpire gets
+    // the deadline that passed: both devices share it, so they describe the same ring identically.
     function useCountdown(onExpire, initial = 0, deadline = null, alarm = null) {
       const live = deadline && deadline > Date.now() ? deadline : null;
       const [remaining, setRemaining] = useState(() => (live ? Math.max(0, Math.round((live - Date.now()) / 1000)) : initial));
@@ -648,16 +783,18 @@
       }, [id]);
       useEffect(() => {
         if (!id) return;
-        if (!alarmRef.current.adopt) { NativeAlarm.cancel(id); return; }
+        const a = alarmRef.current;
+        if (a.mirrored && endRef.current != null) { arm(remainingRef.current, a.title); return; }
+        if (a.mirrored || !a.adopt) { NativeAlarm.cancel(id); return; }
         const g = gen.current;
         NativeAlarm.adopt(id, dismissed).then((ok) => { if (ok && gen.current === g) setNative(true); });
-      }, [id, dismissed]);
+      }, [id, dismissed, arm]);
 
       const sync = useCallback(() => {
         if (endRef.current == null) return;
         const r = Math.max(0, Math.round((endRef.current - Date.now()) / 1000));
         setRemaining(r);
-        if (r <= 0) { endRef.current = null; setRunning(false); if (onExpireRef.current) onExpireRef.current(); }
+        if (r <= 0) { const end = endRef.current; endRef.current = null; setRunning(false); if (onExpireRef.current) onExpireRef.current(end); }
       }, []);
 
       useEffect(() => {
@@ -696,13 +833,24 @@
         endRef.current = null; setRunning(false); setRemaining(secs != null ? secs : 0); stopAlarm();
       }, [stopAlarm]);
 
-      return { remaining, running, start, pause, resume, reset, endRef, native, stopAlarm };
+      // Take on the other device's timer: running until `endAt`, or else stopped with `left` to go.
+      // While `ringing`, a system alarm already due here is left to do the ringing.
+      const mirror = useCallback(({ endAt, left, title, ringing }) => {
+        const live = endAt && endAt > Date.now() ? endAt : null;
+        const secs = live ? Math.max(1, Math.round((live - Date.now()) / 1000)) : left;
+        endRef.current = live; setRunning(!!live); setRemaining(secs);
+        if (live) arm(secs, title);
+        else { titleRef.current = title || null; if (!ringing) stopAlarm(); }
+      }, [arm, stopAlarm]);
+
+      return { remaining, running, start, pause, resume, reset, mirror, endRef, native, stopAlarm };
     }
 
     // Timer with an optional duration picker: chevrons cycle presets (and an extra "custom" slot),
     // and fade out once the timer is running.
     function StepTimer({ presets = [5], custom = false, storeKey = null, alarmTitle = "Timer" }) {
       const [saved] = useState(() => (storeKey ? loadPanel(storeKey) : null));
+      const [mirrored] = useState(() => Sync.takeMirrored(storeKey));
       // seed the duration straight from storage so the first paint is already correct
       const [sel, setSel] = useState(() => {
         if (saved && typeof saved.sel === "number" && saved.sel < presets.length) return saved.sel;
@@ -711,34 +859,51 @@
       const [customSec, setCustomSec] = useState(saved && saved.customSec != null ? saved.customSec : null);
       const [editing, setEditing] = useState(false);
       const [draft, setDraft] = useState("");
-      const seconds = customSec != null ? customSec : Math.max(1, presets[sel]) * 60;
-      const [alarming, setAlarming] = useState(false);
+      const secondsFor = (s, c) => (c != null ? c : Math.max(1, presets[s]) * 60);
+      const seconds = secondsFor(sel, customSec);
+      const [alarming, setAlarming] = useState(null);   // { at: the deadline that passed } while ringing
+      const first = useRef(true);             // the save on mount is housekeeping, not a change
       const { unlock, chime } = useAudio();
       // A countdown still running when the page was discarded picks up against its original
       // deadline. One that had already elapsed comes back idle rather than alarming on arrival —
       // the sit is long over, and a chime out of nowhere would only startle.
-      const { remaining, running, start, pause, resume, reset: resetTimer, endRef, native } =
-        useCountdown(() => setAlarming(true), seconds, saved && saved.endAt, {
-          key: storeKey || "step-timer", title: alarmTitle,
-          adopt: !!(saved && saved.endAt > Date.now()),
-          onDismiss: () => { setAlarming(false); resetTimer(seconds); },
+      const { remaining, running, start, pause, resume, reset: resetTimer, mirror, endRef, native } =
+        useCountdown((at) => setAlarming({ at }), (saved && saved.paused) || seconds, saved && saved.endAt, {
+          key: storeKey || "step-timer", title: alarmTitle, mirrored,
+          adopt: !!(saved && (saved.endAt > Date.now() || saved.paused > 0)),
+          onDismiss: () => { setAlarming(null); resetTimer(seconds); },
         });
+      const timedSecs = useRef(seconds);      // the duration the countdown was last set up for
+      const paused = !running && !alarming && remaining > 0 && remaining < seconds && timedSecs.current === seconds ? remaining : null;
 
       useEffect(() => {
         if (!storeKey) return;
-        savePanel(storeKey, { sel, customSec, endAt: running ? endRef.current : null });
-      }, [storeKey, sel, customSec, running]);
+        savePanel(storeKey, { sel, customSec, endAt: running ? endRef.current : null, paused, ring: alarming }, first.current);
+        first.current = false;
+      }, [storeKey, sel, customSec, running, paused, alarming]);
+      useSynced(storeKey, (next) => {
+        Sync.takeMirrored(storeKey);
+        const s = next.sel >= 0 && next.sel < presets.length ? next.sel : sel;
+        const ring = freshRing(next.ring), secs = secondsFor(s, next.customSec);
+        setEditing(false); setSel(s); setCustomSec(next.customSec); setAlarming(ring);
+        timedSecs.current = secs;
+        mirror({ endAt: next.endAt, left: ring ? 0 : next.paused || secs, title: alarmTitle, ringing: !!ring });
+      });
 
       // while idle, keep the countdown synced to the chosen duration (not on pause: that would
       // throw away the time left)
       const idleRef = useRef(true);
       idleRef.current = !running && !alarming;
-      useEffect(() => { if (idleRef.current) resetTimer(seconds); }, [seconds, resetTimer]);
+      useEffect(() => {
+        if (timedSecs.current === seconds) return;
+        timedSecs.current = seconds;
+        if (idleRef.current) resetTimer(seconds);
+      }, [seconds, resetTimer]);
       // in-app ring, unless a system alarm is already ringing for us (iOS app)
       useEffect(() => {
         if (!alarming || native) return;
         chime(); let n = 0;
-        const id = setInterval(() => { n += 1; if (n > 40) { clearInterval(id); setAlarming(false); return; } chime(); }, 1500);
+        const id = setInterval(() => { n += 1; if (n > 40) { clearInterval(id); setAlarming(null); resetTimer(seconds); return; } chime(); }, 1500);
         return () => clearInterval(id);
       }, [alarming, native, chime]);
 
@@ -747,12 +912,12 @@
       const isCustom = customSec != null;
       const primary = () => {
         unlock();
-        if (alarming) { setAlarming(false); resetTimer(seconds); return; }
+        if (alarming) { setAlarming(null); resetTimer(seconds); return; }
         if (running) { pause(); return; }
         if (remaining > 0 && remaining < seconds) { resume(); return; }
         start(seconds);
       };
-      const reset = () => { setAlarming(false); resetTimer(seconds); };
+      const reset = () => { setAlarming(null); resetTimer(seconds); };
       const label = alarming ? "⏹ Stop" : running ? "Pause" : (remaining > 0 && remaining < seconds) ? "Resume" : "Start";
       // a chevron tap in custom mode drops back to the presets; otherwise it moves between presets
       const chev = (delta) => {
@@ -800,6 +965,7 @@
     function MobilityChecklist({ sections = MOBILITY, title = "Mobility training", footer = null, storeKey = null }) {
       const total = sectionsTotal(sections);
       const [saved] = useState(() => (storeKey ? loadPanel(storeKey) : null));
+      const [mirrored] = useState(() => Sync.takeMirrored(storeKey));
       // Seed ticks and any in-flight hold from storage, so a restored panel is correct on the first
       // frame: still running → resumes against its original deadline; paused → comes back paused
       // with the same time left; already elapsed → idle, rather than alarming on arrival.
@@ -809,6 +975,7 @@
         return (saved.endAt && saved.endAt > Date.now()) || saved.paused > 0 ? saved.active : null;
       });
       const [alarming, setAlarming] = useState(null);
+      const first = useRef(true);             // the save on mount is housekeeping, not a change
       const { unlock, chime } = useAudio();
       const activeRef = useRef(null);
       activeRef.current = active;
@@ -819,12 +986,13 @@
         sections.forEach((sec) => sec.items.forEach((it) => { m[sec.section + "::" + itemName(it)] = itemSides(it); }));
         return m;
       }, [sections]);
-      const { remaining, running, start, pause, resume, reset: resetTimer, endRef, native, stopAlarm } = useCountdown(() => {
+      const holdTitle = (a) => (a ? a.key.split("::").slice(1).join("::") : "Stretch");
+      const { remaining, running, start, pause, resume, reset: resetTimer, mirror, endRef, native, stopAlarm } = useCountdown((at) => {
         const a = activeRef.current;
-        if (a) setAlarming({ key: a.key, dur: a.dur });
+        if (a) setAlarming({ key: a.key, dur: a.dur, at });
         setActive(null);
       }, (saved && saved.paused) || 0, saved && saved.endAt, {
-        key: storeKey || "mobility", title: "Stretch",
+        key: storeKey || "mobility", title: holdTitle(active), mirrored,
         adopt: !!(saved && saved.active && ((saved.endAt && saved.endAt > Date.now()) || saved.paused > 0)),
         // Stopped from the Lock Screen: same as the in-app Stop (auto-checks the next side). That
         // can arrive before the frozen page has noticed the hold ended, hence the deadline check.
@@ -845,8 +1013,21 @@
           done: [...done], active,
           endAt: active && running ? endRef.current : null,
           paused: active && !running ? remaining : null,
-        });
-      }, [storeKey, done, active, running]);
+          ring: alarming,
+        }, first.current);
+        first.current = false;
+      }, [storeKey, done, active, running, alarming]);
+      useSynced(storeKey, (next, prev) => {
+        Sync.takeMirrored(storeKey);
+        setDone(new Set(next.done));
+        // Leave the timer (and its system alarm) alone when only the ticks moved.
+        const timer = (s) => s && JSON.stringify([s.active, s.endAt, s.paused, s.ring || null]);
+        if (timer(next) === timer(prev)) return;
+        const ring = freshRing(next.ring);
+        const live = next.active && (next.endAt > Date.now() || next.paused > 0) ? next.active : null;
+        setActive(live); setAlarming(ring);
+        mirror({ endAt: live && next.endAt, left: (live && next.paused) || 0, title: holdTitle(live), ringing: !!ring });
+      });
 
       // in-app ring, unless a system alarm is already ringing for us (iOS app)
       useEffect(() => {
@@ -861,7 +1042,7 @@
         setAlarming((a) => (a && a.key === key ? null : a));
         setActive((cur) => {
           if (cur && cur.key === key && cur.dur === dur) { running ? pause() : resume(); return cur; }
-          start(dur, key.split("::").slice(1).join("::")); return { key, dur };
+          start(dur, holdTitle({ key })); return { key, dur };
         });
       }, [unlock, running, pause, resume, start]);
       const onReset = useCallback((key) => {
@@ -1004,6 +1185,49 @@
       );
     }
 
+    // The first page's sync control (Mac and iPhone apps only) and the pairing sheet it opens.
+    function SyncButton() {
+      const [state, setState] = useState(Sync.getState);
+      const [open, setOpen] = useState(false);
+      useEffect(() => { setState(Sync.getState()); return Sync.watch(setState); }, []);
+      const { status, code } = state;
+      const other = SyncLink.role === "mac" ? "iPhone" : "Mac";
+      const pairing = status === "searching" || status === "confirm" || status === "waiting";
+      const show = () => { setOpen(true); if (status === "unpaired") SyncLink.pair(); };
+      const hide = () => { setOpen(false); if (pairing) SyncLink.cancel(); };
+      const label = status === "connected" ? "Synced" : status === "offline" ? "Not connected" : "Sync";
+      const text = {
+        unpaired: `Not paired with your ${other}.`,
+        searching: `Open Routine on your ${other} and tap Sync there too. Both need to be on the same Wi-Fi.`,
+        confirm: `Is your ${other} showing this same code?`,
+        waiting: `Now confirm the code on your ${other}.`,
+        offline: `Paired with ${state.peer}. They'll sync when Routine is open on both, on the same Wi-Fi.`,
+        connected: `Connected to ${state.peer}. Whatever you do on one shows up on the other.`,
+      }[status];
+      return (
+        <>
+          <button className="mr-alert" onClick={show} aria-label={`Sync with your ${other}: ${label}`}>
+            <span className="mr-alert-ico" aria-hidden="true">⇄</span>{label}
+          </button>
+          {open && (
+            <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) hide(); }}>
+              <div className="sync-card" role="dialog" aria-modal="true" aria-label={`Sync with your ${other}`}>
+                <p className="sync-title">{status === "connected" ? "Synced" : `Sync with your ${other}`}</p>
+                {status === "confirm" && <p className="sync-code">{code.slice(0, 3)} {code.slice(3)}</p>}
+                <p className="sync-text">{text}</p>
+                <div className="sync-btns">
+                  {status === "confirm" && <button className="mr-btn" onClick={() => SyncLink.confirm()}>They match</button>}
+                  {status === "unpaired" && <button className="mr-btn" onClick={() => SyncLink.pair()}>Pair</button>}
+                  {(status === "connected" || status === "offline") && <button className="mr-ghost" onClick={() => { SyncLink.unpair(); setOpen(false); }}>Unpair</button>}
+                  <button className="mr-ghost" onClick={hide}>{pairing ? "Cancel" : "Close"}</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
     function Routine() {
       useWakeLock();
       // Unlock audio on the first tap anywhere, so the chime is armed well before a timer ends.
@@ -1021,7 +1245,7 @@
       // Mirrored into refs so `save` always writes the current values (state lands a tick later).
       const [startedAt, setStartedAt] = useState(null);
       const [endedAt, setEndedAt] = useState(null);
-      const startedRef = useRef(null), endedRef = useRef(null);
+      const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null);
       const [confirmRestart, setConfirmRestart] = useState(false);
       const ctaRef = useRef(null);
       const lastTickRef = useRef(null);   // last moment credited to the current step (see stopwatch below)
@@ -1043,16 +1267,16 @@
           // default to morning (light); intentionally do NOT follow the OS dark-mode preference
         } catch (e) {}
       }, []);
-      useEffect(() => {
+      const restore = useCallback((mode) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
-        let p = 0, t = {}, st = null, en = null;
+        let p = 0, t = {}, st = null, en = null, rs = null;
         try {
           const raw = localStorage.getItem(progKey(mode));
           if (raw) {
             const s = JSON.parse(raw);
             if (s.day === routineDay() && typeof s.pos === "number") {
               p = Math.max(0, Math.min(cap, s.pos)); t = s.times || {};
-              st = s.startedAt || null; en = s.endedAt || null;
+              st = s.startedAt || null; en = s.endedAt || null; rs = s.resetAt || null;
               // iOS discards suspended PWAs, and the in-memory stopwatch anchor dies with the
               // page. `at` is the last moment the old page was alive (every save stamps it, and
               // the stopwatch saves each second and on the way to background), so a load mid-step
@@ -1066,18 +1290,33 @@
             }
           }
         } catch (e) {}
-        startedRef.current = st; endedRef.current = en;
+        startedRef.current = st; endedRef.current = en; resetRef.current = rs;
         setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setLoaded(true);
+        return p;
+      }, []);
+      useEffect(() => { restore(mode); }, [mode, restore]);
+
+      // `moved`: the user navigated, as opposed to the stopwatch banking time (see Sync)
+      const save = useCallback((p, t, moved = false) => {
+        Sync.put(progKey(mode), JSON.stringify({
+          day: routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
+          resetAt: resetRef.current,
+          at: Date.now(),   // last-alive stamp: lets a reload credit the span a discarded page was dead
+        }), moved);
       }, [mode]);
 
-      const save = useCallback((p, t) => {
-        try {
-          localStorage.setItem(progKey(mode), JSON.stringify({
-            day: routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
-            at: Date.now(),   // last-alive stamp: lets a reload credit the span a discarded page was dead
-          }));
-        } catch (e) {}
-      }, [mode]);
+      // Follow the other device. A mode change reloads that mode's progress by itself.
+      useSynced(MODE_KEY, (m) => setMode(m));
+      const follow = (m) => {
+        if (m !== mode) return;
+        // It sent its own stopwatch along, so drop our uncredited time instead of adding it on top.
+        const before = posRef.current;
+        lastTickRef.current = null;
+        if (restore(m) === before && isStep) lastTickRef.current = Date.now();
+      };
+      useSynced(progKey("morning"), () => follow("morning"));
+      useSynced(progKey("night"), () => follow("night"));
+      useEffect(() => { Sync.init(); }, []);   // after the subscriptions above
 
       // Ends the run and returns to the opening page: the stopwatch, the stamps and the panels'
       // scratch state all clear, so the next tap on the mantra starts a genuinely fresh routine
@@ -1086,9 +1325,9 @@
       // freshly emptied `times`.
       const resetRun = useCallback(() => {
         lastTickRef.current = null;
-        startedRef.current = null; endedRef.current = null;
+        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now();
         setStartedAt(null); setEndedAt(null);
-        setPos(0); setTimes({}); save(0, {});
+        setPos(0); setTimes({}); save(0, {}, true);
         dropPanels(mode);
       }, [save, mode]);
 
@@ -1102,7 +1341,7 @@
         // navigation runs this, so a reload on the done screen keeps the original stamp.
         if (clamped === cap) { endedRef.current = Date.now(); setEndedAt(endedRef.current); }
         setPos(clamped);
-        setTimes((t) => { save(clamped, t); return t; });
+        setTimes((t) => { save(clamped, t, true); return t; });
       }, [mode, save, resetRun]);
 
       const begin = useCallback(() => {
@@ -1123,7 +1362,7 @@
       }, []);
 
       const toggleMode = useCallback(() => {
-        setMode((m) => { const next = m === "night" ? "morning" : "night"; try { localStorage.setItem(MODE_KEY, next); } catch (e) {} return next; });
+        setMode((m) => { const next = m === "night" ? "morning" : "night"; Sync.put(MODE_KEY, next, true); return next; });
       }, []);
 
       // Stopwatch: credit real wall-clock time to the current step — including while the app is
@@ -1248,12 +1487,17 @@
           <style>{CSS}</style>
           {isDone && <Scene theme={theme} />}
           <div className="mr-frame">
-            {isIntro && NativeAlarm && (
+            {isIntro && (
+              <div className="mr-corner">
+              {NativeAlarm && (
               <button className="mr-alert" onClick={toggleAlert}
                 aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
                 <span className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
                 {timerAlert === "notify" ? "Notification" : "Alarm"}
               </button>
+              )}
+              {SyncLink && <SyncButton />}
+              </div>
             )}
             {isIntro && (
               <button className="mr-theme" onClick={toggleMode} aria-label="Switch between morning and night routine">

@@ -24,6 +24,12 @@
 	<true/>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Routine rings your step timers, like the Clock app, even when the phone is locked or the app is in the background.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_routine-sync._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Routine finds your Mac on this Wi-Fi network to keep both apps on the same step.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

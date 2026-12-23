@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		7A11CE0000000000000000B1 /* RoutineAlarmPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F1 /* RoutineAlarmPlugin.swift */; };
+		7A11CE0000000000000000B6 /* RoutineSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F6 /* RoutineSyncClient.swift */; };
+		7A11CE0000000000000000B7 /* RoutineSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F7 /* RoutineSyncPlugin.swift */; };
 		7A11CE0000000000000000B2 /* RoutineAlarmMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F2 /* RoutineAlarmMetadata.swift */; };
 		7A11CE0000000000000000B3 /* RoutineAlarmMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F2 /* RoutineAlarmMetadata.swift */; };
 		7A11CE0000000000000000B4 /* RoutineTimerWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11CE0000000000000000F3 /* RoutineTimerWidget.swift */; };
@@ -50,6 +52,8 @@
 
 /* Begin PBXFileReference section */
 		7A11CE0000000000000000F1 /* RoutineAlarmPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutineAlarmPlugin.swift; sourceTree = "<group>"; };
+		7A11CE0000000000000000F6 /* RoutineSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutineSyncClient.swift; sourceTree = "<group>"; };
+		7A11CE0000000000000000F7 /* RoutineSyncPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutineSyncPlugin.swift; sourceTree = "<group>"; };
 		7A11CE0000000000000000F2 /* RoutineAlarmMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutineAlarmMetadata.swift; sourceTree = "<group>"; };
 		7A11CE0000000000000000F3 /* RoutineTimerWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutineTimerWidget.swift; sourceTree = "<group>"; };
 		7A11CE0000000000000000F4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -110,6 +114,8 @@
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				7A11CE0000000000000000F1 /* RoutineAlarmPlugin.swift */,
+				7A11CE0000000000000000F6 /* RoutineSyncClient.swift */,
+				7A11CE0000000000000000F7 /* RoutineSyncPlugin.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -252,6 +258,8 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				7A11CE0000000000000000B1 /* RoutineAlarmPlugin.swift in Sources */,
+				7A11CE0000000000000000B6 /* RoutineSyncClient.swift in Sources */,
+				7A11CE0000000000000000B7 /* RoutineSyncPlugin.swift in Sources */,
 				7A11CE0000000000000000B2 /* RoutineAlarmMetadata.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

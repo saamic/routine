@@ -1,7 +1,9 @@
 // Electron shell for the Routine PWA. The page itself is ../index.html, converted to an offline
 // bundle in www/ by ../native/scripts/build-web.mjs (the same build the iOS/Android app uses).
-const { app, BrowserWindow, shell, nativeTheme, session } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, nativeTheme, session } = require("electron");
+const os = require("node:os");
 const path = require("node:path");
+const { SyncServer } = require("./sync.js");
 
 // Same light/dark backgrounds as index.html, so the window never flashes white on launch.
 const background = () => (nativeTheme.shouldUseDarkColors ? "#10151F" : "#E9E2E6");
@@ -21,6 +23,7 @@ function createWindow() {
       autoplayPolicy: "no-user-gesture-required",
       contextIsolation: true,
       sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
     },
   });
   win.once("ready-to-show", () => win.show());
@@ -35,7 +38,27 @@ function createWindow() {
     if (!isOwnPage(url)) { e.preventDefault(); shell.openExternal(url); }
   });
 
+  if (process.platform === "darwin") attachSync(win);
   win.loadFile(path.join(__dirname, "www", "index.html"));
+}
+
+// Wi-Fi sync with the iPhone app. It lives and dies with the window: closing it stops listening.
+function attachSync(win) {
+  const sync = new SyncServer({
+    file: path.join(app.getPath("userData"), "sync-pairing.json"),
+    name: os.hostname().replace(/\.local$/, ""),
+  });
+  const tell = (event) => { if (!win.isDestroyed()) win.webContents.send("sync", event); };
+  sync.on("state", (s) => tell({ type: "state", ...s }));
+  sync.on("message", (data) => tell({ type: "message", data }));
+  const allowed = new Set(["start", "pair", "confirm", "cancel", "unpair", "send"]);
+  const onCall = (e, name, arg) => {
+    if (e.sender !== win.webContents || !allowed.has(name)) return;
+    sync[name](arg);
+    if (name === "start") tell({ type: "state", ...sync.state });
+  };
+  ipcMain.on("sync", onCall);
+  win.on("closed", () => { ipcMain.off("sync", onCall); sync.stop(); });
 }
 
 // index.html keeps the screen on mid-routine with navigator.wakeLock, which Chromium maps to a

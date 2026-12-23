@@ -72,6 +72,21 @@ notification instead ("Notification" vs "Alarm", saved in `localStorage["routine
 Notification mode also works on iOS 16–25, and alarm mode falls back to it when AlarmKit is
 unavailable or denied. While the app is open, the in-app chime rings and no banner is shown.
 
+## Wi-Fi sync with the Mac app
+
+The iPhone app and the Mac app (`../desktop`) mirror each other over the local network: mode, step,
+checklists and timers. No server or account. Pair once with **Sync** on the first page of both, and
+compare the six-digit code.
+
+- `../index.html` → `Sync` decides what syncs and who wins (newest user change, per `localStorage`
+  record). It uses `window.RoutineSync`, which is absent in a browser, so the website is unaffected.
+- `ios/App/App/RoutineSyncClient.swift` finds the Mac over Bonjour and connects; `RoutineSyncPlugin.swift`
+  is its Capacitor bridge and keeps the pairing key in the keychain. The Mac end, and the wire format,
+  are in `../desktop/sync.js`. Change the two together.
+- iOS suspends the app soon after it leaves the screen, so changes only travel while both apps are open.
+  A timer already handed to the phone's system alarm still rings if it is then stopped on the Mac
+  while the phone app is closed.
+
 ## Automatic re-signing (free Apple account)
 
 A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebuilds and reinstalls
@@ -105,4 +120,4 @@ Run it now: `launchctl kickstart gui/$(id -u)/co.gatho.routine.resign`, or the s
   non-app URLs to the OS on both platforms.
 - Progress is still saved in `localStorage`, same as the web version. On iOS that storage lives
   inside the app and persists normally. It only resets once the routine day rolls over, as before.
-- The web version and the native app keep separate saved progress.
+- The web version and the native app keep separate saved progress. Only the iPhone and Mac apps sync.

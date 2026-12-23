@@ -23,13 +23,17 @@
   "build": {
     "appId": "co.gatho.routine",
     "productName": "Routine",
-    "files": ["main.js", "www/**/*"],
+    "files": ["main.js", "preload.js", "sync.js", "www/**/*"],
     "directories": { "output": "dist" },
     "icon": "../icon-512.png",
     "mac": {
       "category": "public.app-category.lifestyle",
       "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
       "identity": "-",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Routine listens on this Wi-Fi network for your iPhone to keep both apps on the same step.",
+        "NSBonjourServices": ["_routine-sync._tcp"]
+      },
       "hardenedRuntime": false
     },
     "win": { "target": "nsis" },

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Re-sign and reinstall the iOS app on one iPhone, for a free ("Personal Team") Apple
-# account whose signing profiles expire after 7 days. Meant to run daily from launchd
-# (see README); it only rebuilds once the last successful install is old enough.
+# account whose signing profiles expire after 7 days. Meant to run from launchd at 8 AM and
+# again at 3 PM (see README); it only rebuilds once the last successful install is old enough,
+# so the 3 PM run does nothing if the 8 AM one worked.
 #
 #   ROUTINE_DEVICE_ID   the iPhone's UDID (xcrun devicectl list devices)   required
 #   ROUTINE_TEAM_ID     the signing team ID                                required
@@ -32,9 +33,9 @@ age_days=""
 
 fail() {
   log "FAILED: $1"
-  # Only nag once the installed app is close to expiring; earlier misses retry tomorrow.
+  # Only nag once the installed app is close to expiring; earlier misses retry at the next run.
   if [[ -z "$age_days" || "$age_days" -ge $((EXPIRY_DAYS - 1)) ]]; then
-    notify "Couldn't re-sign Routine ($1). It expires within a day: connect your iPhone or put it on the Mac's Wi-Fi."
+    notify "Couldn't re-sign Routine ($1). It has expired or will within a day. Keep the Mac awake and unlocked at 8 AM or 3 PM, with your iPhone on USB or the same Wi-Fi."
   fi
   exit 1
 }
@@ -43,6 +44,16 @@ if [[ "${1:-}" != "--force" && -n "$age_days" && "$age_days" -lt "$RESIGN_AFTER_
   log "last re-sign ${age_days}d ago; nothing to do"
   exit 0
 fi
+
+# launchd also fires during the few-second maintenance wakes of a sleeping Mac (no display, so no
+# "Graphics" capability). Xcode can't finish then, and can't read the Apple ID from the keychain
+# while the screen is locked, so leave it to the next run.
+mac_in_use() {
+  local power session
+  power=$(pmset -g systemstate) && session=$(ioreg -n Root -d1) || return 1
+  [[ "$power" == *Graphics* && "$session" != *'"CGSSessionScreenIsLocked"=Yes'* ]]
+}
+mac_in_use || fail "Mac asleep or locked"
 
 # Capacitor 9 needs Node 24+; launchd's PATH has no node at all. Use the newest nvm-installed
 # 24.x directly (sourcing nvm.sh exits non-zero under `set -eu`).
@@ -57,7 +68,7 @@ fi
 xcrun devicectl device info details --device "$ROUTINE_DEVICE_ID" --timeout 60 >/dev/null 2>&1 \
   || fail "iPhone not reachable"
 
-log "re-signing (last success: ${age_days:+${age_days}d ago}${age_days:-never})"
+log "re-signing (last success: $([[ -n "$age_days" ]] && echo "${age_days}d ago" || echo never))"
 
 # Xcode reuses a cached profile until it expires, which would re-sign with the OLD expiry
 # date. Removing Routine's cached profiles (the app's and its extensions', e.g. the timer

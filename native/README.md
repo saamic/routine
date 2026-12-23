@@ -76,9 +76,11 @@ unavailable or denied. While the app is open, the in-app chime rings and no bann
 
 A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebuilds and reinstalls
 the app on one iPhone (over USB or Wi-Fi) with a fresh 7-day profile. It also rebuilds `www/` from
-`../index.html`, so the phone picks up local edits. Run it daily from a launchd agent: it does
-nothing until the last install is 4 days old, so a missed day (Mac asleep, phone away) gets retried
-the next day. It sends a macOS notification only when the app is within a day of expiring.
+`../index.html`, so the phone picks up local edits. Run it at 8 AM and 3 PM from a launchd agent: it
+does nothing until the last install is 4 days old, so 3 PM only acts if 8 AM didn't work, and a missed
+day (phone away) gets retried the next day. It skips a run if the Mac is asleep or locked, since Xcode
+can't reach the phone or the keychain then. It sends a macOS notification only when the app is within
+a day of expiring.
 
 Gotcha it handles: Xcode reuses a cached profile until that profile expires, so a plain rebuild
 keeps the *old* expiry date. The script deletes Routine's cached profile first.
@@ -88,9 +90,9 @@ Setup, once:
 1. Pair the phone in Xcode (Window → Devices and Simulators) and tick **Connect via network**.
 2. Save `~/Library/LaunchAgents/co.gatho.routine.resign.plist` with `ProgramArguments`
    `/bin/bash <repo>/native/scripts/resign-ios.sh`, `EnvironmentVariables` `ROUTINE_DEVICE_ID`
-   (the UDID from `xcrun devicectl list devices`) and `ROUTINE_TEAM_ID`, a daily
-   `StartCalendarInterval` at a time you're not mid-routine (an install restarts the app), and
-   `StandardOutPath` / `StandardErrorPath` set to `~/Library/Logs/routine-resign.log`.
+   (the UDID from `xcrun devicectl list devices`) and `ROUTINE_TEAM_ID`, a
+   `StartCalendarInterval` array with 8:00 and 15:00 (pick times you're not mid-routine: an install
+   restarts the app), and `StandardOutPath` / `StandardErrorPath` set to `~/Library/Logs/routine-resign.log`.
 3. `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/co.gatho.routine.resign.plist`
 
 Run it now: `launchctl kickstart gui/$(id -u)/co.gatho.routine.resign`, or the script with

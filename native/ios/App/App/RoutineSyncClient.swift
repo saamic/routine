@@ -62,7 +62,7 @@ final class RoutineSyncClient {
     func resume() { active = true; browseIfNeeded(); connectSoon(0) }
     func suspend() {
         active = false
-        // A pairing in progress survives a brief trip off screen only as far as starting over.
+        endPairingIfRevealed()
         drop(); stopBrowsing(); rest()
     }
     func pair() {
@@ -70,8 +70,9 @@ final class RoutineSyncClient {
         pairingMode = true
         browseIfNeeded(); connectSoon(0); rest()
     }
-    func confirm() {
-        guard let l = link, l.step == .confirm, !l.mine else { return }
+    /// `code`: the one the user was looking at when they said it matches.
+    func confirm(_ code: String) {
+        guard let l = link, l.step == .confirm, !l.mine, state.status == "confirm", code == state.code else { return }
         l.mine = true
         send(["t": "ok"], on: l)
         set(State(status: "waiting", peer: l.peerName))
@@ -163,7 +164,15 @@ final class RoutineSyncClient {
     private func drop() { link?.timer?.invalidate(); link?.connection.cancel(); link = nil }
     private func lost(_ l: Link) {
         guard link === l else { return }
+        endPairingIfRevealed()
         drop(); rest(); connectSoon(2)
+    }
+    /// Once our key is out, the other end can work out the code. Retrying by ourselves would hand
+    /// someone in the middle guess after guess, so the user has to tap Pair again.
+    private func endPairingIfRevealed() {
+        guard pairingMode, let l = link, l.step == .reveal || l.step == .confirm else { return }
+        pairingMode = false
+        stopBrowsing()
     }
 
     // MARK: Protocol

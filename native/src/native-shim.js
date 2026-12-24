@@ -103,7 +103,7 @@ if (Capacitor.getPlatform() === "ios") {
 // Backed by ios/App/App/RoutineSyncPlugin.swift.
 //   on(cb): cb({ type: "state", status, code?, peer? }) and cb({ type: "message", data }).
 //     Statuses are listed in desktop/sync.js.
-//   start() / pair() / confirm() / cancel() / unpair() / send(string)
+//   start() / pair() / confirm(code) / cancel() / unpair() / send(string)
 if (Capacitor.getPlatform() === "ios") {
   const Link = registerPlugin("RoutineSync");
   const listeners = new Set();
@@ -115,7 +115,7 @@ if (Capacitor.getPlatform() === "ios") {
     role: "phone",
     on: (cb) => { listeners.add(cb); },
     start: () => { Link.start().then((s) => emit({ type: "state", ...s })).catch(() => {}); },
-    pair: () => call("pair"), confirm: () => call("confirm"), cancel: () => call("cancel"), unpair: () => call("unpair"),
+    pair: () => call("pair"), confirm: (code) => call("confirm", { code }), cancel: () => call("cancel"), unpair: () => call("unpair"),
     send: (data) => call("send", { data }),
   };
 }

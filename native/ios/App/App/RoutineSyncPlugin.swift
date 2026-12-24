@@ -41,7 +41,11 @@ public class RoutineSyncPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func pair(_ call: CAPPluginCall) { run(call) { $0.pair() } }
-    @objc func confirm(_ call: CAPPluginCall) { run(call) { $0.confirm() } }
+    /// { code: string }, as shown to the user.
+    @objc func confirm(_ call: CAPPluginCall) {
+        guard let code = call.getString("code") else { return call.reject("code is required") }
+        run(call) { $0.confirm(code) }
+    }
     @objc func cancel(_ call: CAPPluginCall) { run(call) { $0.cancel() } }
     @objc func unpair(_ call: CAPPluginCall) { run(call) { $0.unpair() } }
     /// { data: string }. Dropped when not connected; a full snapshot is exchanged on every connect.

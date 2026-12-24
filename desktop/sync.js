@@ -12,6 +12,8 @@
 // Every later body is AES-256-GCM under a per-connection, per-direction key with a counter nonce.
 // Pairing is P-384 ECDH plus a six-digit code that the user compares on both screens. The Mac commits to
 // its key before seeing the phone's, so someone in the middle gets one blind guess at a matching code.
+// It has to stay one guess: if a connection drops once the codes are determined, both ends leave pairing
+// mode until the user taps Pair again, and confirm() only accepts the code that was on screen.
 const net = require("node:net");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -109,10 +111,14 @@ class SyncServer extends EventEmitter {
   start() { if (this.paired) this.listen(); this.rest(); return this.state; }
   stop() {
     this.pairing = null; this.live = null;
-    for (const p of this.peers) p.close();
+    this.stopListening();
+    this.rest();
+  }
+  // Also cuts every connection, whatever stage it is at, except `leaving` (still sending its goodbye).
+  stopListening(leaving = null) {
     if (this.server) { this.server.close(); this.server = null; }
     if (this.advert) { this.advert.stdin.end(); this.advert = null; }
-    this.rest();
+    for (const p of [...this.peers]) if (p !== leaving) p.close();
   }
 
   listen() {
@@ -135,7 +141,7 @@ class SyncServer extends EventEmitter {
   }
 
   accept(socket) {
-    let step = "hello", mac = null;
+    let step = "hello", mac = null, resumeKey = null;
     const deadline = setTimeout(() => peer.close(), HANDSHAKE_MS);
     const peer = new Peer(socket, (m) => {
       if (step === "hello" && m.t === "pair") {
@@ -164,10 +170,12 @@ class SyncServer extends EventEmitter {
         if (!this.paired || m.id !== pairId(this.paired.key)) { peer.send({ t: "no" }); peer.finish(); return; }
         const n = bytes(m.n, 32), mine = crypto.randomBytes(32);
         peer.send({ t: "resume", n: b64(mine) });
-        peer.startSecure(this.paired.key, n, mine);
+        resumeKey = this.paired.key;
+        peer.startSecure(resumeKey, n, mine);
         peer.send({ t: "hi" });
         step = "auth";
-      } else if (step === "auth" && m.t === "hi") {   // decrypted, so it holds the key
+      } else if (step === "auth" && m.t === "hi" && this.paired && this.paired.key === resumeKey) {
+        // It decrypted, so the phone holds the key, and we haven't unpaired in the meantime.
         clearTimeout(deadline);
         step = "live"; this.goLive(peer);
       } else if (step === "live" && m.t === "ping") {
@@ -182,8 +190,9 @@ class SyncServer extends EventEmitter {
     }, () => {
       clearTimeout(deadline); this.peers.delete(peer);
       if (this.live === peer) { this.live = null; this.rest(); }
-      if (this.pairing && this.pairing.peer === peer) {   // the phone cancelled: keep looking
-        this.pairing = {}; this.setState("searching");
+      if (this.pairing && this.pairing.peer === peer) {
+        if (this.pairing.key) { this.pairing = null; this.stopListening(); this.rest(); }   // that was the one guess
+        else { this.pairing = {}; this.setState("searching"); }   // nothing revealed yet: keep looking
       }
     });
     this.peers.add(peer);
@@ -203,9 +212,9 @@ class SyncServer extends EventEmitter {
     this.listen();
     if (!this.pairing.peer) this.setState("searching");
   }
-  confirm() {
+  confirm(code) {   // `code`: the one the user was looking at when they said it matches
     const p = this.pairing;
-    if (!p || !p.key || p.mine) return;
+    if (!p || !p.key || p.mine || this.state.status !== "confirm" || code !== this.state.code) return;
     p.mine = true; p.peer.send({ t: "ok" });
     this.setState("waiting", { peer: p.name });
     this.finishPairing();
@@ -241,12 +250,15 @@ class SyncServer extends EventEmitter {
     if (!this.paired) this.stop();
     this.rest();
   }
-  unpair() { if (this.live) { this.live.send({ t: "unpair" }); this.live.finish(); } this.forget(); }
-  forget() {
+  unpair() {
+    const last = this.live;
+    if (last) { last.send({ t: "unpair" }); last.finish(); }
+    this.forget(last);
+  }
+  forget(leaving = null) {
     this.paired = null; this.live = null;
     fs.rmSync(this.file, { force: true });
-    if (this.server) { this.server.close(); this.server = null; }
-    if (this.advert) { this.advert.stdin.end(); this.advert = null; }
+    this.stopListening(leaving);
     this.rest();
   }
   send(data) { if (this.live) this.live.send({ t: "msg", d: String(data) }); }

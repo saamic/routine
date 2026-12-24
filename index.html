@@ -1223,7 +1223,7 @@
       const hide = () => { setOpen(false); if (pairing) SyncLink.cancel(); };
       const label = status === "connected" ? "Synced" : status === "offline" ? "Not connected" : "Sync";
       const text = {
-        unpaired: `Not paired with your ${other}.`,
+        unpaired: `Not paired with your ${other}. Tap Pair on both to connect.`,
         searching: `Open Routine on your ${other} and tap Sync there too. Both need to be on the same Wi-Fi.`,
         confirm: `Is your ${other} showing this same code?`,
         waiting: `Now confirm the code on your ${other}.`,
@@ -1242,7 +1242,7 @@
                 {status === "confirm" && <p className="sync-code">{code.slice(0, 3)} {code.slice(3)}</p>}
                 <p className="sync-text">{text}</p>
                 <div className="sync-btns">
-                  {status === "confirm" && <button className="mr-btn" onClick={() => SyncLink.confirm()}>They match</button>}
+                  {status === "confirm" && <button className="mr-btn" onClick={() => SyncLink.confirm(code)}>They match</button>}
                   {status === "unpaired" && <button className="mr-btn" onClick={() => SyncLink.pair()}>Pair</button>}
                   {(status === "connected" || status === "offline") && <button className="mr-ghost" onClick={() => { SyncLink.unpair(); setOpen(false); }}>Unpair</button>}
                   <button className="mr-ghost" onClick={hide}>{pairing ? "Cancel" : "Close"}</button>

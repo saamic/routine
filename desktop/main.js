@@ -10,8 +10,8 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#10151F" : "#E9E2E6
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 480,
-    height: 860,
+    width: 1180,
+    height: 820,
     minWidth: 360,
     minHeight: 600,
     backgroundColor: background(),

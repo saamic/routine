@@ -1,6 +1,6 @@
 // Electron shell for the Routine PWA. The page itself is ../index.html, converted to an offline
 // bundle in www/ by ../native/scripts/build-web.mjs (the same build the iOS/Android app uses).
-const { app, BrowserWindow, ipcMain, shell, nativeTheme, session } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage, shell, nativeTheme, session } = require("electron");
 const os = require("node:os");
 const path = require("node:path");
 const { SyncServer } = require("./sync.js");
@@ -43,10 +43,16 @@ function createWindow() {
 }
 
 // Wi-Fi sync with the iPhone app. It lives and dies with the window: closing it stops listening.
+// The pairing key is saved encrypted; safeStorage keeps the encryption secret in the login Keychain.
 function attachSync(win) {
+  const sealed = safeStorage.isEncryptionAvailable() && {
+    seal: (s) => safeStorage.encryptString(s),
+    unseal: (b) => safeStorage.decryptString(b),
+  };
   const sync = new SyncServer({
     file: path.join(app.getPath("userData"), "sync-pairing.json"),
     name: os.hostname().replace(/\.local$/, ""),
+    ...sealed,
   });
   const tell = (event) => { if (!win.isDestroyed()) win.webContents.send("sync", event); };
   sync.on("state", (s) => tell({ type: "state", ...s }));

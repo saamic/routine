@@ -85,17 +85,17 @@ class Peer {
 // status: unpaired | searching (pairing, no phone yet) | confirm (compare `code`) | waiting (this side
 // confirmed) | offline (paired, not connected) | connected
 class SyncServer extends EventEmitter {
-  constructor({ file, name, advertise = true }) {
+  // seal/unseal (optional) encrypt the saved pairing to and from a Buffer; main.js passes Electron's
+  // safeStorage, whose secret lives in the macOS Keychain. Without them the file holds the plain key.
+  constructor({ file, name, advertise = true, seal = null, unseal = null }) {
     super();
     this.file = file; this.name = name; this.advertise = advertise;
+    this.seal = seal; this.unseal = unseal;
     this.server = null; this.advert = null;
     this.live = null;       // the authenticated connection
     this.pairing = null;    // { peer, key, name, mine, theirs } while the sheet is open
     this.peers = new Set();
-    try {
-      const s = JSON.parse(fs.readFileSync(file, "utf8"));
-      this.paired = { key: bytes(s.key, 32), name: String(s.name) };
-    } catch (e) { this.paired = null; }
+    this.paired = this.load();
     this.state = { status: this.paired ? "offline" : "unpaired" };
   }
 
@@ -215,8 +215,23 @@ class SyncServer extends EventEmitter {
     if (!p.mine || !p.theirs) return;
     this.pairing = null;
     this.paired = { key: p.key, name: p.name };
-    fs.writeFileSync(this.file, JSON.stringify({ key: b64(p.key), name: p.name }), { mode: 0o600 });
+    this.save(this.paired);
     this.goLive(p.peer);
+  }
+  load() {
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(this.file, "utf8")); } catch (e) { return null; }
+    try {
+      const s = raw.sealed ? JSON.parse(this.unseal(Buffer.from(raw.sealed, "base64"))) : raw;
+      const p = { key: bytes(s.key, 32), name: String(s.name) };
+      if (!raw.sealed && this.seal) this.save(p);   // a key saved before sealing existed: seal it now
+      return p;
+    } catch (e) { return null; }
+  }
+  save(p) {
+    const plain = JSON.stringify({ key: b64(p.key), name: p.name });
+    const data = this.seal ? JSON.stringify({ sealed: this.seal(plain).toString("base64") }) : plain;
+    fs.writeFileSync(this.file, data, { mode: 0o600 });
   }
   cancel() {
     const p = this.pairing;

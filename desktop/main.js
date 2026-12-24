@@ -1,9 +1,10 @@
 // Electron shell for the Routine PWA. The page itself is ../index.html, converted to an offline
 // bundle in www/ by ../native/scripts/build-web.mjs (the same build the iOS/Android app uses).
-const { app, BrowserWindow, ipcMain, safeStorage, shell, nativeTheme, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, nativeTheme, session } = require("electron");
 const os = require("node:os");
 const path = require("node:path");
 const { SyncServer } = require("./sync.js");
+const { HistoryFolder } = require("./history.js");
 
 // Same light/dark backgrounds as index.html, so the window never flashes white on launch.
 const background = () => (nativeTheme.shouldUseDarkColors ? "#10151F" : "#E9E2E6");
@@ -39,6 +40,7 @@ function createWindow() {
   });
 
   if (process.platform === "darwin") attachSync(win);
+  attachHistory(win);
   win.loadFile(path.join(__dirname, "www", "index.html"));
 }
 
@@ -65,6 +67,26 @@ function attachSync(win) {
   };
   ipcMain.on("sync", onCall);
   win.on("closed", () => { ipcMain.off("sync", onCall); sync.stop(); });
+}
+
+// Session history files, in iCloud Drive on a Mac (see history.js).
+function attachHistory(win) {
+  const history = new HistoryFolder({
+    configFile: path.join(app.getPath("userData"), "history-folder.json"),
+    icloud: process.platform === "darwin" ? path.join(os.homedir(), "Library", "Mobile Documents", "com~apple~CloudDocs") : null,
+    choose: async (defaultPath) => {
+      const r = await dialog.showOpenDialog(win, {
+        title: "Choose the folder for your routine history", defaultPath, properties: ["openDirectory", "createDirectory"],
+      });
+      return r.canceled ? null : r.filePaths[0];
+    },
+  });
+  const allowed = new Set(["status", "pick", "list", "read", "write"]);
+  ipcMain.handle("history", (e, name, arg) => {
+    if (e.sender !== win.webContents || !allowed.has(name)) throw new Error("not allowed");
+    return history[name](arg);
+  });
+  win.on("closed", () => ipcMain.removeHandler("history"));
 }
 
 // index.html keeps the screen on mid-routine with navigator.wakeLock, which Chromium maps to a

@@ -87,6 +87,10 @@ compare the six-digit code.
   A timer already handed to the phone's system alarm still rings if it is then stopped on the Mac
   while the phone app is closed.
 
+## Session history (iCloud Drive)
+
+Each finished run is saved as one JSON file, `<mode>-<startedAt>.json`, in a folder chosen once from History on the first page (pick or make `iCloud Drive/Routine`; files go in its `history` subfolder). `ios/App/App/RoutineHistoryPlugin.swift` keeps access with a security-scoped bookmark, so it works with the free Apple account (no iCloud entitlement). The Mac app uses `iCloud Drive/Routine` without asking (`../desktop/history.js`). The merge rules are in index.html next to `History`.
+
 ## Automatic re-signing (free Apple account)
 
 A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebuilds and reinstalls

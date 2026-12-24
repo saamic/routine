@@ -23,7 +23,7 @@
   "build": {
     "appId": "co.gatho.routine",
     "productName": "Routine",
-    "files": ["main.js", "preload.js", "sync.js", "www/**/*"],
+    "files": ["main.js", "preload.js", "sync.js", "history.js", "www/**/*"],
     "directories": { "output": "dist" },
     "icon": "../icon-512.png",
     "mac": {

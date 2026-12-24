@@ -310,10 +310,11 @@
     // and each new morning starts fresh. (Shifting the clock back RESET_HOUR hours makes the
     // calendar date flip at RESET_HOUR.)
     const RESET_HOUR = 13;
+    const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     function routineDay() {
       const d = new Date();
       d.setHours(d.getHours() - RESET_HOUR);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return ymd(d);
     }
     function fmt(sec) { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
     // wall-clock time of day for the start/finish stamps on the done screen
@@ -451,7 +452,9 @@
     /* set while the viewport is changing size, so the resting position is re-laid-out instantly
        instead of being animated by the morph transition above. */
     .mr-noanim .cta{ transition:none !important; }
-    .cta-back{ position:fixed; left:0; right:0; bottom:calc(.15rem + env(safe-area-inset-bottom)); text-align:center; z-index:4; }
+    .cta-back{ position:fixed; left:0; right:0; bottom:calc(.15rem + env(safe-area-inset-bottom)); z-index:4;
+      display:flex; justify-content:center; gap:1.4rem; pointer-events:none; }
+    .cta-back > *{ pointer-events:auto; }
     /* Standalone PWA: the fixed containing block already sits above the home-indicator inset, so
        adding env() again double-counts and floats the buttons ~34px too high. Drop it here → sits low. */
     @media (display-mode: standalone){
@@ -567,6 +570,41 @@
       padding:.5rem 0; border-bottom:1px solid var(--rowBorder); }
     .db-name{ color:var(--txt); font-size:.92rem; line-height:1.3; }
     .db-time{ color:var(--sub); font-size:.9rem; font-variant-numeric:tabular-nums; flex:0 0 auto; }
+    li.skipped .db-name{ color:var(--sub); text-decoration:line-through; text-decoration-color:var(--rowBorder); }
+    li.skipped .db-time{ font-style:italic; }
+    /* history calendar */
+    .hist-card{ box-sizing:border-box; width:100%; max-width:24rem; max-height:100%; overflow-y:auto; padding:1.1rem 1.1rem .9rem;
+      border-radius:1.2rem; background:var(--card); box-shadow:0 12px 40px var(--shadow); color:var(--txt); }
+    .hist-head{ display:flex; align-items:center; justify-content:space-between; }
+    .hist-month{ font-family:'Fraunces',Georgia,serif; font-size:1.25rem; margin:0; }
+    .hist-nav{ appearance:none; border:none; background:none; cursor:pointer; color:var(--accent); font-size:1.7rem; line-height:1;
+      padding:.1rem .7rem .3rem; border-radius:999px; }
+    .hist-grid{ display:grid; grid-template-columns:repeat(7,1fr); gap:.15rem; margin:.5rem 0 .6rem; text-align:center; }
+    .hist-wd{ font-size:.64rem; letter-spacing:.1em; color:var(--sub); padding:.2rem 0 .3rem; }
+    .hist-day{ appearance:none; border:none; background:none; cursor:pointer; font:inherit; font-size:.9rem; color:var(--txt);
+      font-variant-numeric:tabular-nums; aspect-ratio:1; border-radius:.7rem; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:.22rem; padding:0; }
+    .hist-day.today{ box-shadow:inset 0 0 0 1.5px var(--accent); }
+    .hist-day.sel{ background:var(--accent); color:var(--btnTxt); }
+    .hist-dots{ display:flex; gap:.2rem; height:.4rem; }
+    .hist-dot{ display:inline-block; width:.4rem; height:.4rem; border-radius:50%; flex:0 0 auto; }
+    .hist-dot.morning{ background:#E2A43C; }
+    .hist-dot.night{ background:#6E8FD2; }
+    .hist-day.sel .hist-dot{ box-shadow:0 0 0 1.5px var(--card); }
+    .hist-sel{ font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--sub); margin:.3rem 0 .4rem; }
+    .hist-none{ font-size:.9rem; color:var(--sub); margin:0 0 .6rem; }
+    .hist-runs{ list-style:none; margin:0 0 .6rem; padding:0; }
+    .hist-run{ border-bottom:1px solid var(--rowBorder); }
+    .hist-run-head{ appearance:none; border:none; background:none; cursor:pointer; font:inherit; color:var(--txt); width:100%;
+      display:flex; align-items:center; flex-wrap:wrap; gap:.25rem .5rem; padding:.6rem 0; text-align:left; }
+    .hist-run-name{ font-size:.95rem; }
+    .hist-run-meta{ margin-left:auto; font-size:.84rem; color:var(--sub); font-variant-numeric:tabular-nums; }
+    .hist-steps{ list-style:none; margin:0 0 .5rem; padding:0 0 0 .9rem; }
+    .hist-steps li{ display:flex; align-items:baseline; justify-content:space-between; gap:1rem; padding:.3rem 0; }
+    .hist-steps .db-name{ font-size:.86rem; }
+    .hist-steps .db-time{ font-size:.84rem; }
+    .hist-foot{ text-align:center; margin-top:.4rem; }
+    .hist-where{ font-size:.82rem; line-height:1.45; color:var(--sub); margin:.2rem 0 .7rem; overflow-wrap:anywhere; }
     /* inset:0 fills the whole fixed viewport INCLUDING the safe areas (viewport-fit=cover),
        so the home-indicator strip shows scene, not the body's flat color. */
     /* extend below the viewport bottom by the safe-area inset so the standalone PWA's
@@ -1261,48 +1299,228 @@
       );
     }
 
-    // TEMPORARY probe for the iCloud Drive folder access (not for merging): choose a folder, write a
-    // test file, list what's there.
-    const HistoryDir = typeof window !== "undefined" ? window.RoutineHistory : null;
-    function HistoryProbe() {
-      const [open, setOpen] = useState(false);
-      const [st, setSt] = useState(null);
-      const [files, setFiles] = useState([]);
-      const [msg, setMsg] = useState("");
-      const refresh = () => HistoryDir.status().then((s) => {
-        setSt(s);
-        if (s.ok) HistoryDir.list().then(setFiles).catch((e) => setMsg("List failed: " + e.message));
-      }).catch((e) => setMsg("Status failed: " + e.message));
-      const show = () => { setOpen(true); setMsg(""); refresh(); };
-      const pick = () => HistoryDir.pick().then(() => { setMsg("Folder chosen."); refresh(); }).catch((e) => setMsg("Pick: " + e.message));
-      const write = () => {
-        const name = `probe-iphone-${Date.now()}.json`;
-        HistoryDir.write(name, JSON.stringify({ probe: true, at: new Date().toString() }))
-          .then(() => HistoryDir.read(name)).then((t) => { setMsg(`Wrote and read back ${name} (${t.length} bytes).`); refresh(); })
-          .catch((e) => setMsg("Write failed: " + e.message));
+    // Leaving a step leaves its timer running (Done mid-meditation still rings), but a skipped step's
+    // timer is over: stop its system alarm, and on the device that skipped, clear the running timer
+    // from the step's panel so it comes back idle (and the other device mirrors that).
+    function stopStepTimer(mode, p, local) {
+      const k = panelKey(mode, p);
+      if (NativeAlarm) NativeAlarm.cancel(alarmId(k));
+      const v = local && loadPanel(k);
+      if (v && (v.endAt || v.paused || v.ring || v.active)) {
+        const { day, ...rest } = v;
+        savePanel(k, { ...rest, active: null, endAt: null, paused: null, ring: null });
+      }
+    }
+
+    // Session history: one JSON file per finished run, in a folder picked in iCloud Drive
+    // (window.RoutineHistory: native/ios/App/App/RoutineHistoryPlugin.swift, desktop/main.js). iCloud
+    // copies the files between devices without looking inside them. Without that bridge (a browser) the
+    // history stays in this device's cache. Only runs that reach the done screen are logged.
+    //   File name: <mode>-<startedAt>.json, so finishing again (Back, then Done) replaces the same file.
+    //   Two copies that differ: the later endedAt wins. On a tie the folder's copy stands, because the
+    //   two devices' stopwatches differ by a few seconds and would otherwise keep overwriting it.
+    //   Only the device where the run was finished writes right away. The other one (it heard over
+    //   Wi-Fi sync) writes only if the file still hasn't shown up HISTORY_WAIT_MS later. That's checked
+    //   whenever the app opens or comes back, since iOS freezes timers in the background.
+    //   list() returns each file's modified time, so only new or changed files are read.
+    const HISTORY_KEY = "routine-history";
+    const HISTORY_WAIT_MS = 10 * 60 * 1000;
+    const HistoryDir = window.RoutineHistory || null;
+    // The day a run counts for: its start minus 4 hours, so a 12:30 AM night run belongs to the evening
+    // before. (Not routineDay(): that rolls over at 1 PM and would file every morning under yesterday.)
+    const historyDay = (ms) => ymd(new Date(ms - 4 * 3600 * 1000));
+    // A run as saved, from a finished progress record.
+    function makeRun(mode, p) {
+      const steps = STEPS_BY_MODE[mode];
+      if (!steps || !p || !p.startedAt || !p.endedAt || p.pos !== steps.length + 1) return null;
+      const skipped = new Set(p.skipped || []);
+      return {
+        v: 1, mode, day: historyDay(p.startedAt), startedAt: p.startedAt, endedAt: p.endedAt,
+        tz: -new Date(p.startedAt).getTimezoneOffset(),   // minutes east of UTC: getTimezoneOffset() with its sign flipped
+        steps: steps.map((name, i) => ({
+          name, secs: Math.round((p.times || {})[i] || 0), status: skipped.has(i) ? "skipped" : "done",
+        })),
       };
-      const when = (ms) => new Date(ms).toLocaleString();
+    }
+    function validRun(r) {
+      return r && r.v === 1 && (r.mode === "morning" || r.mode === "night") && /^\d{4}-\d\d-\d\d$/.test(r.day) &&
+        Number.isFinite(r.startedAt) && Number.isFinite(r.endedAt) && Array.isArray(r.steps) ? r : null;
+    }
+    const runName = (r) => `${r.mode}-${r.startedAt}.json`;
+    const runSecs = (r) => r.steps.reduce((a, s) => a + (s.secs || 0), 0);
+    const History = (() => {
+      let c = null;
+      try { c = JSON.parse(localStorage.getItem(HISTORY_KEY)); } catch (e) {}
+      c = c || {};
+      const runs = c.runs || {};        // file name → run
+      const seen = c.seen || {};        // file name → { m: modified, e: endedAt } of the folder's copy last read
+      const pending = c.pending || {};  // file name → when it may be written (0: finished here, write now)
+      // Best effort: a full cache must never get in the way of saving progress.
+      const persist = () => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify({ runs, seen, pending })); } catch (e) {} };
+      let folder = HistoryDir ? null : { ok: false, local: true };
+      const watchers = new Set();
+      const notify = () => watchers.forEach((cb) => cb());
+      let timer = null;
+      const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 1500); };
+
+      // own: finished on this device. Otherwise it came from the other device's progress over Wi-Fi.
+      const record = (r, own) => {
+        if (!r) return;
+        const n = runName(r), cur = runs[n];
+        if (own) {
+          if (cur && JSON.stringify(cur) === JSON.stringify(r)) return;
+          pending[n] = 0;
+        } else {
+          if (cur && cur.endedAt >= r.endedAt) return;
+          if (pending[n] !== 0) pending[n] = pending[n] || Date.now() + HISTORY_WAIT_MS;
+        }
+        runs[n] = r;
+        persist(); notify(); soon();
+      };
+
+      let busy = null, again = false;
+      function refresh() {
+        if (busy) { again = true; return busy; }
+        busy = pass().catch((e) => { folder = { ...(folder || {}), error: String((e && e.message) || e) }; notify(); })
+          .finally(() => { busy = null; persist(); if (again) { again = false; refresh(); } });
+        return busy;
+      }
+      async function pass() {
+        if (!HistoryDir) return;
+        folder = await HistoryDir.status(); notify();
+        if (!folder.ok) return;
+        const files = await HistoryDir.list();
+        const there = new Map(files.map((f) => [f.name, f]));
+        for (const f of files) {
+          const s = seen[f.name];
+          if (!f.downloaded || (s && s.m === f.modified)) continue;
+          let r = null;
+          try { r = validRun(JSON.parse(await HistoryDir.read(f.name))); } catch (e) { continue; }
+          seen[f.name] = { m: f.modified, e: r ? r.endedAt : null };
+          if (!r || runName(r) !== f.name) continue;
+          const cur = runs[f.name];
+          // A run finished here and not yet written keeps our copy unless the folder's is newer.
+          if (!cur || r.endedAt > cur.endedAt || (r.endedAt === cur.endedAt && pending[f.name] !== 0)) runs[f.name] = r;
+        }
+        notify();
+        for (const n of Object.keys(pending)) {
+          const r = runs[n], f = there.get(n), s = seen[n];
+          if (!r) { delete pending[n]; continue; }
+          if (f && !(s && s.m === f.modified)) continue;            // there, but not read yet (downloading)
+          if (f && s.e != null && (pending[n] === 0 ? s.e > r.endedAt : s.e >= r.endedAt)) { delete pending[n]; continue; }
+          if (pending[n] > Date.now()) continue;                     // give the other device's copy time to arrive
+          await HistoryDir.write(n, JSON.stringify(r, null, 1));
+          delete pending[n];
+        }
+        if (folder.error) { folder = { ...folder, error: null }; notify(); }
+      }
+
+      return {
+        record, refresh,
+        init: () => {
+          for (const m of Object.keys(STEPS_BY_MODE)) Sync.subscribe(progKey(m), (next) => record(makeRun(m, next), false));
+          document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+          window.addEventListener("focus", () => refresh());
+          refresh();
+        },
+        runs: () => Object.values(runs),
+        folder: () => folder,
+        pick: () => HistoryDir.pick().then(() => { Object.keys(seen).forEach((k) => delete seen[k]); return refresh(); }),
+        watch: (cb) => { watchers.add(cb); return () => { watchers.delete(cb); }; },
+      };
+    })();
+
+    const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+    const MODE_ICON = { morning: "☀", night: "☾" };
+    function HistoryRun({ run }) {
+      const [open, setOpen] = useState(false);
+      const skips = run.steps.filter((s) => s.status === "skipped").length;
       return (
-        <>
-          <button className="mr-alert" onClick={show} aria-label="iCloud folder test">
-            <span className="mr-alert-ico" aria-hidden="true">☁</span>{st && st.ok ? "iCloud" : "iCloud?"}
+        <li className="hist-run">
+          <button className="hist-run-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <span className={"hist-dot " + run.mode} aria-hidden="true" />
+            <span className="hist-run-name">{MODE_ICON[run.mode]} {MODE_META[run.mode].label}</span>
+            <span className="hist-run-meta">{fmtClock(run.startedAt)}–{fmtClock(run.endedAt)} · {fmt(runSecs(run))}{skips ? ` · ${skips} skipped` : ""}</span>
           </button>
           {open && (
-            <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
-              <div className="sync-card" role="dialog" aria-modal="true" aria-label="iCloud folder test">
-                <p className="sync-title">iCloud folder test</p>
-                <p className="sync-text">{!st ? "Checking…" : st.ok ? `Folder: ${st.folder}` : st.error ? `Can't open the folder: ${st.error}` : "No folder chosen yet."}</p>
-                {st && st.ok && <p className="sync-text">{files.length} file(s){files.length ? ":" : ""}<br />
-                  {files.slice(-6).map((f) => <span key={f.name}>{f.name} · {when(f.modified)}{f.downloaded ? "" : " · downloading"}<br /></span>)}</p>}
-                {msg && <p className="sync-text">{msg}</p>}
-                <div className="sync-btns">
-                  {st && st.ok && <button className="mr-btn" onClick={write}>Write test file</button>}
-                  <button className={st && st.ok ? "mr-ghost" : "mr-btn"} onClick={pick}>{st && st.ok ? "Choose again" : "Choose folder"}</button>
-                  <button className="mr-ghost" onClick={() => setOpen(false)}>Close</button>
-                </div>
+            <ul className="hist-steps">
+              {run.steps.map((s, i) => (
+                <li key={i} className={s.status === "skipped" ? "skipped" : ""}>
+                  <span className="db-name">{s.name}</span>
+                  <span className="db-time">{s.status === "skipped" ? "skipped" : fmt(s.secs)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      );
+    }
+    function HistoryCalendar({ onClose }) {
+      const [, bump] = useState(0);
+      useEffect(() => History.watch(() => bump((n) => n + 1)), []);
+      useEffect(() => { History.refresh(); }, []);
+      const today = ymd(new Date());
+      const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+      const [sel, setSel] = useState(today);
+      const byDay = {};
+      History.runs().forEach((r) => { (byDay[r.day] = byDay[r.day] || []).push(r); });
+      Object.values(byDay).forEach((l) => l.sort((a, b) => a.startedAt - b.startedAt));
+      const first = month.getDay(), days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      const cells = [];
+      for (let i = 0; i < first; i++) cells.push(null);
+      for (let d = 1; d <= days; d++) cells.push(ymd(new Date(month.getFullYear(), month.getMonth(), d)));
+      const shift = (n) => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + n, 1));
+      const f = History.folder();
+      const picked = sel ? byDay[sel] || [] : [];
+      const selLabel = sel && new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+      const [msg, setMsg] = useState("");
+      const pick = () => { setMsg(""); History.pick().catch((e) => { if (!/cancel/i.test(String(e && e.message))) setMsg("Couldn't open that folder."); }); };
+      return (
+        <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+          <div className="hist-card" role="dialog" aria-modal="true" aria-label="History">
+            <div className="hist-head">
+              <button className="hist-nav" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
+              <p className="hist-month">{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</p>
+              <button className="hist-nav" onClick={() => shift(1)} aria-label="Next month">›</button>
+            </div>
+            <div className="hist-grid">
+              {WEEKDAYS.map((w, i) => <span key={"w" + i} className="hist-wd">{w}</span>)}
+              {cells.map((d, i) => d == null ? <span key={i} /> : (
+                <button key={d} className={"hist-day" + (d === today ? " today" : "") + (d === sel ? " sel" : "")}
+                  onClick={() => setSel(d)} aria-label={d + (byDay[d] ? `, ${byDay[d].length} routine${byDay[d].length > 1 ? "s" : ""}` : "")}>
+                  <span>{+d.slice(8)}</span>
+                  <span className="hist-dots">{(byDay[d] || []).map((r) => <span key={r.startedAt} className={"hist-dot " + r.mode} />)}</span>
+                </button>
+              ))}
+            </div>
+            {sel && <p className="hist-sel">{selLabel}</p>}
+            {sel && (picked.length ? <ul className="hist-runs">{picked.map((r) => <HistoryRun key={runName(r)} run={r} />)}</ul>
+              : <p className="hist-none">No finished routines.</p>)}
+            <div className="hist-foot">
+              <p className="hist-where">
+                {f && f.local ? "Saved on this device only."
+                  : !f ? "Checking iCloud Drive…"
+                  : f.ok ? `Saved to ${f.folder}` + (f.error ? ` · last save failed: ${f.error}` : "")
+                  : f.error ? `Can't open the history folder: ${f.error}` : "Choose a folder in iCloud Drive to keep your history there and see it on your other devices."}
+              </p>
+              {msg && <p className="hist-where">{msg}</p>}
+              <div className="sync-btns">
+                {HistoryDir && <button className={f && f.ok ? "mr-ghost" : "mr-btn"} onClick={pick}>{f && f.ok ? "Change folder" : "Choose iCloud folder"}</button>}
+                <button className="mr-ghost" onClick={onClose}>Close</button>
               </div>
             </div>
-          )}
+          </div>
+        </div>
+      );
+    }
+    function HistoryButton() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button className="mr-alert" onClick={() => setOpen(true)} aria-label="History">
+            <span className="mr-alert-ico" aria-hidden="true">🗓</span>History
+          </button>
+          {open && <HistoryCalendar onClose={() => setOpen(false)} />}
         </>
       );
     }
@@ -1325,6 +1543,8 @@
       const [startedAt, setStartedAt] = useState(null);
       const [endedAt, setEndedAt] = useState(null);
       const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null);
+      const [skipped, setSkipped] = useState([]);   // indexes of the steps skipped in this run
+      const skippedRef = useRef([]);
       const [confirmRestart, setConfirmRestart] = useState(false);
       const ctaRef = useRef(null);
       const lastTickRef = useRef(null);   // last moment credited to the current step (see stopwatch below)
@@ -1348,7 +1568,7 @@
       }, []);
       const restore = useCallback((mode) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
-        let p = 0, t = {}, st = null, en = null, rs = null;
+        let p = 0, t = {}, st = null, en = null, rs = null, sk = [];
         try {
           const raw = localStorage.getItem(progKey(mode));
           if (raw) {
@@ -1356,6 +1576,7 @@
             if (s.day === routineDay() && typeof s.pos === "number") {
               p = Math.max(0, Math.min(cap, s.pos)); t = s.times || {};
               st = s.startedAt || null; en = s.endedAt || null; rs = s.resetAt || null;
+              sk = Array.isArray(s.skipped) ? s.skipped : [];
               // iOS discards suspended PWAs, and the in-memory stopwatch anchor dies with the
               // page. `at` is the last moment the old page was alive (every save stamps it, and
               // the stopwatch saves each second and on the way to background), so a load mid-step
@@ -1369,33 +1590,39 @@
             }
           }
         } catch (e) {}
-        startedRef.current = st; endedRef.current = en; resetRef.current = rs;
-        setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setLoaded(true);
+        startedRef.current = st; endedRef.current = en; resetRef.current = rs; skippedRef.current = sk;
+        setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setSkipped(sk); setLoaded(true);
         return p;
       }, []);
       useEffect(() => { restore(mode); }, [mode, restore]);
 
       // `moved`: the user navigated, as opposed to the stopwatch banking time (see Sync)
+      // Reaching the done screen (and the last step's final seconds, banked just after) logs the run.
       const save = useCallback((p, t, moved = false) => {
-        Sync.put(progKey(mode), JSON.stringify({
+        const rec = {
           day: routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
-          resetAt: resetRef.current,
+          resetAt: resetRef.current, skipped: skippedRef.current,
           at: Date.now(),   // last-alive stamp: lets a reload credit the span a discarded page was dead
-        }), moved);
+        };
+        Sync.put(progKey(mode), JSON.stringify(rec), moved);
+        if (p === STEPS_BY_MODE[mode].length + 1) History.record(makeRun(mode, rec), true);
       }, [mode]);
 
       // Follow the other device. A mode change reloads that mode's progress by itself.
       useSynced(MODE_KEY, (m) => setMode(m));
-      const follow = (m) => {
+      const follow = (m, next, prev) => {
+        // A step skipped on the other device: its alarm here (mirrored from there) must not ring.
+        const was = new Set((prev && prev.skipped) || []);
+        ((next && next.skipped) || []).forEach((i) => { if (!was.has(i)) stopStepTimer(m, i + 1, false); });
         if (m !== mode) return;
         // It sent its own stopwatch along, so drop our uncredited time instead of adding it on top.
         const before = posRef.current;
         lastTickRef.current = null;
         if (restore(m) === before && isStep) lastTickRef.current = Date.now();
       };
-      useSynced(progKey("morning"), () => follow("morning"));
-      useSynced(progKey("night"), () => follow("night"));
-      useEffect(() => { Sync.init(); }, []);   // after the subscriptions above
+      useSynced(progKey("morning"), (next, prev) => follow("morning", next, prev));
+      useSynced(progKey("night"), (next, prev) => follow("night", next, prev));
+      useEffect(() => { Sync.init(); History.init(); }, []);   // after the subscriptions above
 
       // Ends the run and returns to the opening page: the stopwatch, the stamps and the panels'
       // scratch state all clear, so the next tap on the mantra starts a genuinely fresh routine
@@ -1404,8 +1631,8 @@
       // freshly emptied `times`.
       const resetRun = useCallback(() => {
         lastTickRef.current = null;
-        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now();
-        setStartedAt(null); setEndedAt(null);
+        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now(); skippedRef.current = [];
+        setStartedAt(null); setEndedAt(null); setSkipped([]);
         setPos(0); setTimes({}); save(0, {}, true);
         dropPanels(mode);
       }, [save, mode]);
@@ -1422,6 +1649,16 @@
         setPos(clamped);
         setTimes((t) => { save(clamped, t, true); return t; });
       }, [mode, save, resetRun]);
+
+      // Done marks the step done (also undoing an earlier Skip of it); Skip marks it not done.
+      const advance = useCallback((skip) => {
+        const p = posRef.current, i = p - 1, has = skippedRef.current.includes(i);
+        if (skip && !has) skippedRef.current = [...skippedRef.current, i].sort((a, b) => a - b);
+        if (!skip && has) skippedRef.current = skippedRef.current.filter((x) => x !== i);
+        setSkipped(skippedRef.current);
+        if (skip) stopStepTimer(mode, p, true);
+        go(p + 1);
+      }, [mode, go]);
 
       const begin = useCallback(() => {
         setLaunching(true);       // fade the intro line out while the button morphs
@@ -1576,7 +1813,7 @@
               </button>
               )}
               {SyncLink && <SyncButton />}
-              {HistoryDir && <HistoryProbe />}
+              <HistoryButton />
               </div>
             )}
             {isIntro && (
@@ -1628,14 +1865,17 @@
               <button
                 ref={ctaRef}
                 className={"cta " + (isIntro ? "cta-intro enter" : "cta-step")}
-                onClick={isIntro ? begin : () => go(pos + 1)}
+                onClick={isIntro ? begin : () => advance(false)}
               >
                 <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{MANTRA[mode]}</span>
                 <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>Done</span>
               </button>
             )}
             {isStep && (
-              <div className="cta-back"><button className="mr-ghost" onClick={() => go(pos - 1)}>‹ Back</button></div>
+              <div className="cta-back">
+                <button className="mr-ghost" onClick={() => go(pos - 1)}>‹ Back</button>
+                <button className="mr-ghost" onClick={() => advance(true)} aria-label="Skip this step (logged as not done)">Skip ›</button>
+              </div>
             )}
 
             {isDone && (
@@ -1649,7 +1889,7 @@
                   </div>
                   <ul className="done-breakdown" style={{ "--rows": Math.ceil(steps.length / 2) }}>
                     {steps.map((s, i) => (
-                      <li key={i}><span className="db-name">{s}</span><span className="db-time">{fmt(times[i] || 0)}</span></li>
+                      <li key={i} className={skipped.includes(i) ? "skipped" : ""}><span className="db-name">{s}</span><span className="db-time">{skipped.includes(i) ? "skipped" : fmt(times[i] || 0)}</span></li>
                     ))}
                   </ul>
                 </div>

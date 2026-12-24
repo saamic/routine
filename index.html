@@ -637,18 +637,25 @@
       .step-time{ font-size:4.4rem; }
       .mob-head{ font-size:2rem; }
       .done-summary{ max-width:28rem; }
+      .mob-scroll > .ph-list{ max-width:44rem; margin-left:auto; margin-right:auto; }   /* a readable line length */
     }
-    /* Room for two columns: checklists and the adjustments list flow down, then across; the
+    /* Room for two columns: checklists flow down, then across; the
        time breakdown splits in half (--rows is set on the list). */
     @media (min-width: 1000px) and (min-height: 560px){
       .mob-scroll > div{ column-count:2; column-gap:2.6rem; }
       .mob-scroll > div > .mob-section{ column-span:all; }
       .mob-item{ break-inside:avoid; }
-      .mob-scroll > .ph-list{ column-count:2; column-gap:3rem; }
-      .ph-d0 > .ph-li{ break-inside:avoid; }
       .done-summary{ max-width:46rem; }
       .done-breakdown{ display:grid; grid-template-rows:repeat(var(--rows), auto); grid-auto-flow:column;
         grid-auto-columns:1fr; column-gap:2.4rem; }
+    }
+    /* With a mouse (the desktop app, a desktop browser) there is no home-indicator inset, so the bottom
+       buttons would sit almost on the window's edge. Lift them by the iPhone's 34px inset so they rest
+       where they do on the phone. */
+    @media (hover: hover) and (pointer: fine){
+      .cta{ bottom:calc(2.8rem + 34px); }
+      .cta-back{ bottom:calc(.15rem + 34px); }
+      .done-actions{ bottom:calc(.9rem + 34px); }
     }
     @media (prefers-reduced-motion: reduce){
       .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }

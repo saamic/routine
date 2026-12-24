@@ -120,6 +120,21 @@ if (Capacitor.getPlatform() === "ios") {
   };
 }
 
+// Backed by ios/App/App/RoutineHistoryPlugin.swift: run history as one JSON file per run, in a folder
+// the user picks once in iCloud Drive. All return promises.
+//   status() → { folder, ok, error? }   pick() → { folder }   list() → [{ name, modified, downloaded }]
+//   read(name) → string   write(name, string)
+if (Capacitor.getPlatform() === "ios") {
+  const History = registerPlugin("RoutineHistory");
+  window.RoutineHistory = {
+    status: () => History.status(),
+    pick: () => History.pick(),
+    list: () => History.list().then((r) => r.files),
+    read: (name) => History.read({ name }).then((r) => r.data),
+    write: (name, data) => History.write({ name, data }),
+  };
+}
+
 if (Capacitor.isNativePlatform()) {
   const define = (name, value) => {
     try { Object.defineProperty(navigator, name, { value, configurable: true, writable: true }); } catch (e) {}

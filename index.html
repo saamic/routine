@@ -1254,6 +1254,52 @@
       );
     }
 
+    // TEMPORARY probe for the iCloud Drive folder access (not for merging): choose a folder, write a
+    // test file, list what's there.
+    const HistoryDir = typeof window !== "undefined" ? window.RoutineHistory : null;
+    function HistoryProbe() {
+      const [open, setOpen] = useState(false);
+      const [st, setSt] = useState(null);
+      const [files, setFiles] = useState([]);
+      const [msg, setMsg] = useState("");
+      const refresh = () => HistoryDir.status().then((s) => {
+        setSt(s);
+        if (s.ok) HistoryDir.list().then(setFiles).catch((e) => setMsg("List failed: " + e.message));
+      }).catch((e) => setMsg("Status failed: " + e.message));
+      const show = () => { setOpen(true); setMsg(""); refresh(); };
+      const pick = () => HistoryDir.pick().then(() => { setMsg("Folder chosen."); refresh(); }).catch((e) => setMsg("Pick: " + e.message));
+      const write = () => {
+        const name = `probe-iphone-${Date.now()}.json`;
+        HistoryDir.write(name, JSON.stringify({ probe: true, at: new Date().toString() }))
+          .then(() => HistoryDir.read(name)).then((t) => { setMsg(`Wrote and read back ${name} (${t.length} bytes).`); refresh(); })
+          .catch((e) => setMsg("Write failed: " + e.message));
+      };
+      const when = (ms) => new Date(ms).toLocaleString();
+      return (
+        <>
+          <button className="mr-alert" onClick={show} aria-label="iCloud folder test">
+            <span className="mr-alert-ico" aria-hidden="true">☁</span>{st && st.ok ? "iCloud" : "iCloud?"}
+          </button>
+          {open && (
+            <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+              <div className="sync-card" role="dialog" aria-modal="true" aria-label="iCloud folder test">
+                <p className="sync-title">iCloud folder test</p>
+                <p className="sync-text">{!st ? "Checking…" : st.ok ? `Folder: ${st.folder}` : st.error ? `Can't open the folder: ${st.error}` : "No folder chosen yet."}</p>
+                {st && st.ok && <p className="sync-text">{files.length} file(s){files.length ? ":" : ""}<br />
+                  {files.slice(-6).map((f) => <span key={f.name}>{f.name} · {when(f.modified)}{f.downloaded ? "" : " · downloading"}<br /></span>)}</p>}
+                {msg && <p className="sync-text">{msg}</p>}
+                <div className="sync-btns">
+                  {st && st.ok && <button className="mr-btn" onClick={write}>Write test file</button>}
+                  <button className={st && st.ok ? "mr-ghost" : "mr-btn"} onClick={pick}>{st && st.ok ? "Choose again" : "Choose folder"}</button>
+                  <button className="mr-ghost" onClick={() => setOpen(false)}>Close</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
     function Routine() {
       useWakeLock();
       // Unlock audio on the first tap anywhere, so the chime is armed well before a timer ends.
@@ -1523,6 +1569,7 @@
               </button>
               )}
               {SyncLink && <SyncButton />}
+              {HistoryDir && <HistoryProbe />}
               </div>
             )}
             {isIntro && (

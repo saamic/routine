@@ -1,6 +1,6 @@
 ---
 name: routine-sync
-description: Reconcile the Routine PWA (morning/night routine app at gatho.co/routine) with its source Evernote notes after the user edits those notes informally. Re-reads each linked note, maps sections to app content constants, preserves the app-specific nuances (omissions, intro line, reorders, per-leg stretches, timers), then compile-checks, bumps the service-worker cache, commits, pushes, and verifies the live deploy. Use whenever the user says their Psychohabitual optimization note, Project Bend/Extend/Mend note, self-organization/priorities notes, or routine content changed and the app should follow.
+description: Reconcile the Routine app (morning/night routine; iPhone and Mac apps built from index.html) with its source Evernote notes after the user edits those notes informally. Re-reads each linked note, maps sections to app content constants, preserves the app-specific nuances (omissions, intro line, reorders, per-leg stretches, timers), then compile-checks, commits, pushes, and rebuilds the iPhone and Mac apps. Use whenever the user says their Psychohabitual optimization note, Project Bend/Extend/Mend note, self-organization/priorities notes, or routine content changed and the app should follow.
 ---
 
 # Routine app ↔ Evernote sync
@@ -9,7 +9,8 @@ The **Routine** app mirrors specific sections of the user's Evernote notes. When
 user changes those notes, run this skill to reconcile the app content to match.
 
 - **Repo / folder:** `/Users/saam/Code/routine` (git remote `saamic/routine`)
-- **Live:** https://www.gatho.co/routine/ (also https://saamic.github.io/routine/)
+- **Builds:** the iPhone app (`native/`) and the Mac app (`desktop/`). There is no website any more:
+  GitHub Pages is turned off, so a push to `main` publishes nothing by itself.
 - **Structure:** a single `index.html` — inline React compiled in-browser by Babel.
   All routine content lives in JS **constants** near the top of the `<script type="text/babel">` block.
 - **Evernote account for deep links:** `EN_UID = 27366594`, `EN_SHARD = s222`.
@@ -89,12 +90,12 @@ user changes those notes, run this skill to reconcile the app content to match.
    # in a dir with @babel/standalone installed:
    node -e 'const b=require("@babel/standalone");b.transform(require("fs").readFileSync("/tmp/routine.jsx","utf8"),{presets:["react"]});console.log("ok")'
    ```
-5. **Bump** the service-worker cache: `CACHE = "routine-vN"` → `vN+1` in `sw.js`
-   (forces clients to pick up the new shell).
-6. **Commit + push** to `main`; wait for the Pages build (`gh api repos/saamic/routine/pages/builds/latest --jq .status` → `built`).
-7. **Verify** live (CDN purge lags; Pages ignores query strings for cache, so poll):
-   `curl -sL https://www.gatho.co/routine/ | grep -o '<your changed text>'`.
-8. **Adversarial check (recommended):** launch a subagent that independently re-reads the
+5. **Commit + push** to `main`.
+6. **Rebuild the apps** on the Mac:
+   - iPhone: `native/scripts/resign-ios.sh --force`, with `ROUTINE_DEVICE_ID` and `ROUTINE_TEAM_ID`
+     set (they're in `~/Library/LaunchAgents/co.gatho.routine.resign.plist`).
+   - Mac: `cd desktop && npm run dist:mac`, then open `dist/mac-arm64/Routine.app`.
+7. **Adversarial check (recommended):** launch a subagent that independently re-reads the
    source notes via the Evernote MCP and reproduces the mapped sections, then diffs against
    the app constants and reports any mismatch. Treat any diff not explained by a documented
    NUANCE as a bug to fix.

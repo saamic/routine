@@ -120,4 +120,5 @@ Run it now: `launchctl kickstart gui/$(id -u)/co.gatho.routine.resign`, or the s
   non-app URLs to the OS on both platforms.
 - Progress is still saved in `localStorage`, same as the web version. On iOS that storage lives
   inside the app and persists normally. It only resets once the routine day rolls over, as before.
-- The web version and the native app keep separate saved progress. Only the iPhone and Mac apps sync.
+- The website is no longer published (GitHub Pages is off). The iPhone and Mac apps are the only builds,
+  and they sync with each other.

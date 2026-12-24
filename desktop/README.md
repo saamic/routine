@@ -13,6 +13,10 @@ npm start          # build www/ and run the app
 npm run dist:mac   # build dist/Routine-<version>-arm64.dmg (and x64)
 ```
 
+Wide windows and full screen use their own layout, also in `../index.html`: the
+`@media (min-width: 760px)` rules near the end of its CSS. Phones never match them, so iOS keeps the
+phone layout. Change the design there, not in `www/`.
+
 What the shell adds on top of the page (`main.js`):
 - Timers and the chime keep running while the window is hidden (`backgroundThrottling: false`).
 - `navigator.wakeLock` keeps the display awake mid-routine.

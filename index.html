@@ -624,6 +624,32 @@
     @keyframes shoot{ 0%,82%{opacity:0; transform:translate(0,0) rotate(18deg);} 86%{opacity:.9;} 100%{opacity:0; transform:translate(-170px,64px) rotate(18deg);} }
     @keyframes scene-in{ from{opacity:0;} to{opacity:1;} }
     @keyframes hill-rise{ from{transform:translateY(42px);} to{transform:translateY(0);} }
+    /* ── Wide windows: the desktop app, a desktop browser, an iPad. Phones never match (narrower than
+       760px upright, shorter than 560px sideways), so the phone layout above is untouched. Sizes are
+       in rem, so a larger root size scales the whole layout with the window; the rules after it put
+       the extra width to use. */
+    @media (min-width: 760px) and (min-height: 560px){
+      html{ font-size:clamp(18px, calc(.5vw + .8vh + 5px), 23px); }
+      .mr-frame{ max-width:60rem; padding-left:2.4rem; padding-right:2.4rem; }
+      .mr-corner, .mr-theme{ position:fixed; }   /* the window's corners, not the column's */
+      .mr-step{ font-size:2.9rem; max-width:24ch; }
+      .mr-intro-line{ font-size:2.2rem; }
+      .step-time{ font-size:4.4rem; }
+      .mob-head{ font-size:2rem; }
+      .done-summary{ max-width:28rem; }
+    }
+    /* Room for two columns: checklists and the adjustments list flow down, then across; the
+       time breakdown splits in half (--rows is set on the list). */
+    @media (min-width: 1000px) and (min-height: 560px){
+      .mob-scroll > div{ column-count:2; column-gap:2.6rem; }
+      .mob-scroll > div > .mob-section{ column-span:all; }
+      .mob-item{ break-inside:avoid; }
+      .mob-scroll > .ph-list{ column-count:2; column-gap:3rem; }
+      .ph-d0 > .ph-li{ break-inside:avoid; }
+      .done-summary{ max-width:46rem; }
+      .done-breakdown{ display:grid; grid-template-rows:repeat(var(--rows), auto); grid-auto-flow:column;
+        grid-auto-columns:1fr; column-gap:2.4rem; }
+    }
     @media (prefers-reduced-motion: reduce){
       .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
@@ -1567,7 +1593,7 @@
                     <div className="ds-cell"><span className="ds-k">started</span><span className="ds-v">{fmtClock(startedAt)}</span></div>
                     <div className="ds-cell"><span className="ds-k">finished</span><span className="ds-v">{fmtClock(endedAt)}</span></div>
                   </div>
-                  <ul className="done-breakdown">
+                  <ul className="done-breakdown" style={{ "--rows": Math.ceil(steps.length / 2) }}>
                     {steps.map((s, i) => (
                       <li key={i}><span className="db-name">{s}</span><span className="db-time">{fmt(times[i] || 0)}</span></li>
                     ))}

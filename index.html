@@ -1345,7 +1345,7 @@
     //   whenever the app opens or comes back, since iOS freezes timers in the background.
     //   list() returns each file's modified time, so only new or changed files are read.
     // The routine for the time of day: night from 5 PM, morning from 6 AM. `slot` names the half-day,
-    // so the app switches once per 5 o'clock and a manual switch sticks until the next one.
+    // so the app switches once at each of those times and a manual switch sticks until the next.
     const AUTO_MODE_KEY = "routine-mode-slot";
     function clockMode() {
       const d = new Date(), h = d.getHours(), night = h >= 17 || h < 6;

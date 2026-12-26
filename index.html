@@ -1625,7 +1625,8 @@
       const theme = MODE_META[mode].theme;
       const isIntro = pos === 0;
       const isDone = pos === N + 1;
-      const isStep = !isIntro && !isDone;
+      // Right after a mode change, pos can still be the other mode's (restore runs after the render).
+      const isStep = pos >= 1 && pos <= N;
       const stepIdx = pos - 1;
       const posRef = useRef(pos);
       posRef.current = pos;
@@ -1912,7 +1913,7 @@
 
       const totalSec = Object.keys(times).reduce((a, k) => a + (times[k] || 0), 0);
 
-      if (!loaded) return <div className="mr-root" data-theme={theme} style={rootStyle}><style>{CSS}</style></div>;
+      if (!loaded || pos > N + 1) return <div className="mr-root" data-theme={theme} style={rootStyle}><style>{CSS}</style></div>;
       const stepText = isStep ? steps[stepIdx] : "";
       const isPsycho = isStep && stepText === PSYCHO_STEP;
       const isMobility = isStep && stepText.toLowerCase().includes("mobility training");

@@ -1356,16 +1356,16 @@
     const HISTORY_KEY = "routine-history";
     const HISTORY_WAIT_MS = 10 * 60 * 1000;
     const HistoryDir = window.RoutineHistory || null;
-    // The day a run counts for: its start minus 5 hours (the 5 AM switch), so a 4:30 AM night run belongs to the evening
-    // before. (Not routineDay(): that rolls over at 1 PM and would file every morning under yesterday.)
-    const historyDay = (ms) => ymd(new Date(ms - 5 * 3600 * 1000));
+    // The day a run counts for: a night run started before 6 AM belongs to the evening before; a morning
+    // run to the day it starts. (Not routineDay(): that rolls over at 1 PM.)
+    const historyDay = (ms, mode) => ymd(new Date(mode === "night" ? ms - 6 * 3600 * 1000 : ms));
     // A run as saved, from a finished progress record.
     function makeRun(mode, p) {
       const steps = STEPS_BY_MODE[mode];
       if (!steps || !p || !p.startedAt || !p.endedAt || p.pos !== steps.length + 1) return null;
       const skipped = new Set(p.skipped || []);
       return {
-        v: 1, mode, day: historyDay(p.startedAt), startedAt: p.startedAt, endedAt: p.endedAt,
+        v: 1, mode, day: historyDay(p.startedAt, mode), startedAt: p.startedAt, endedAt: p.endedAt,
         ...(p.editedAt ? { editedAt: p.editedAt } : {}),
         tz: -new Date(p.startedAt).getTimezoneOffset(),   // minutes east of UTC: getTimezoneOffset() with its sign flipped
         steps: steps.map((name, i) => {
@@ -1919,7 +1919,7 @@
       const isPanel = isPsycho || isMobility || isWalk;
       const link = isStep ? stepLink(stepText) : null;
       // One run per routine per day: once it's logged, the opening page offers it for review instead.
-      const logged = isIntro ? History.runs().find((r) => r.mode === mode && r.day === historyDay(Date.now())) : null;
+      const logged = isIntro ? History.runs().find((r) => r.mode === mode && r.day === historyDay(Date.now(), mode)) : null;
 
       return (
         <div className="mr-root" data-theme={theme} style={rootStyle}>

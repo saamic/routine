@@ -371,7 +371,15 @@
       color:var(--sub); transition:color 160ms ease;
     }
     .mr-alert:hover{ color:var(--txt); }
-    .mr-alert-ico{ font-size:1rem; }
+    .mr-alert-ico{ font-size:1rem; display:flex; }
+    .mr-alert-ico svg{ width:1.15em; height:1.15em; }
+    .mr-alert-ico.on{ color:var(--accent); }
+    /* Phones: icons only; each icon shows its state, and the aria-label says it. */
+    @media (hover: none) and (pointer: coarse){
+      .mr-alert-txt{ display:none; }
+      .mr-alert{ padding:.5rem .55rem; }
+      .mr-alert-ico{ font-size:1.25rem; }
+    }
     .sync-scrim{ position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:1.6rem;
       background:rgba(0,0,0,.35); animation:mr-fadein 160ms ease both; }
     .sync-card{ box-sizing:border-box; width:100%; max-width:20rem; padding:1.6rem 1.4rem 1.1rem; border-radius:1.2rem; text-align:center;
@@ -1278,7 +1286,10 @@
       return (
         <>
           <button className="mr-alert" onClick={show} aria-label={`Sync with your ${other}: ${label}`}>
-            <span className="mr-alert-ico" aria-hidden="true">⇄</span>{label}
+            <span className={"mr-alert-ico" + (status === "connected" ? " on" : "")} aria-hidden="true">
+              <SyncIcon off={status === "offline" || status === "unpaired"} />
+            </span>
+            <span className="mr-alert-txt">{label}</span>
           </button>
           {open && (
             <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) hide(); }}>
@@ -1513,12 +1524,21 @@
         </div>
       );
     }
+    // Two opposing arrows; struck through when not connected.
+    function SyncIcon({ off }) {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
+          {off && <path d="M4 21L20 3" />}
+        </svg>
+      );
+    }
     function HistoryButton() {
       const [open, setOpen] = useState(false);
       return (
         <>
           <button className="mr-alert" onClick={() => setOpen(true)} aria-label="History">
-            <span className="mr-alert-ico" aria-hidden="true">🗓</span>History
+            <span className="mr-alert-ico" aria-hidden="true">🗓</span><span className="mr-alert-txt">History</span>
           </button>
           {open && <HistoryCalendar onClose={() => setOpen(false)} />}
         </>
@@ -1805,15 +1825,15 @@
           <div className="mr-frame">
             {isIntro && (
               <div className="mr-corner">
+              <HistoryButton />
               {NativeAlarm && (
               <button className="mr-alert" onClick={toggleAlert}
                 aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
                 <span className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
-                {timerAlert === "notify" ? "Notification" : "Alarm"}
+                <span className="mr-alert-txt">{timerAlert === "notify" ? "Notification" : "Alarm"}</span>
               </button>
               )}
               {SyncLink && <SyncButton />}
-              <HistoryButton />
               </div>
             )}
             {isIntro && (

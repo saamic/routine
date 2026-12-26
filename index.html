@@ -82,7 +82,7 @@
       "Meditate",
       "Briefly clean room",
       "Walk and joint rollout",
-      "Do mobility training (≈20m)",
+      "Do mobility training",
       "Do neck training",
       "Do isometric pull-up hold (left biceps — underhand grip, ≈30–45s, a few rounds)",
       "Aesthetic check",
@@ -375,6 +375,10 @@
     .mr-alert-ico{ font-size:1.25rem; display:flex; }
     .mr-alert-ico svg{ width:1.15em; height:1.15em; }
     .mr-alert-ico.on{ color:var(--accent); }
+    /* icons are keyed by their state, so a change remounts them and plays this */
+    .mr-alert-ico, .ico-swap{ animation:ico-swap 280ms cubic-bezier(.22,1,.36,1) both; }
+    .ico-swap{ display:inline-block; }
+    @keyframes ico-swap{ from{opacity:0; transform:scale(.6) rotate(-25deg);} to{opacity:1; transform:none;} }
     .sync-scrim{ position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:1.6rem;
       background:rgba(0,0,0,.35); animation:mr-fadein 160ms ease both; }
     .sync-card{ box-sizing:border-box; width:100%; max-width:20rem; padding:1.6rem 1.4rem 1.1rem; border-radius:1.2rem; text-align:center;
@@ -599,14 +603,20 @@
     .hist-runs{ list-style:none; margin:0 0 .6rem; padding:0; }
     .hist-run{ border-bottom:1px solid var(--rowBorder); }
     .hist-run-head{ appearance:none; border:none; background:none; cursor:pointer; font:inherit; color:var(--txt); width:100%;
-      display:flex; align-items:center; flex-wrap:wrap; gap:.25rem .5rem; padding:.6rem 0; text-align:left; }
-    .hist-run-name{ font-size:.95rem; }
-    .hist-run-meta{ margin-left:auto; font-size:.84rem; color:var(--sub); font-variant-numeric:tabular-nums; }
+      display:flex; align-items:center; gap:.5rem; padding:.6rem 0; text-align:left; }
+    .hist-run-name{ font-size:.95rem; white-space:nowrap; }
+    .hist-run-meta{ margin-left:auto; white-space:nowrap; font-size:.8rem; color:var(--sub); font-variant-numeric:tabular-nums; }
     .hist-steps{ list-style:none; margin:0 0 .5rem; padding:0 0 0 .9rem; }
     .hist-steps li{ display:flex; align-items:baseline; justify-content:space-between; gap:1rem; padding:.3rem 0; }
     .hist-steps .db-name{ font-size:.86rem; }
     .hist-steps .db-time{ font-size:.84rem; }
     .hist-foot{ text-align:center; margin-top:.4rem; }
+    .hist-scrim{ padding:1rem; }
+    .hist-scrim .hist-card{ animation:hist-in 260ms cubic-bezier(.22,1,.36,1) both; }
+    .hist-scrim.out{ animation:mr-fadeout 180ms ease both; }
+    .hist-scrim.out .hist-card{ animation:hist-out 180ms ease both; }
+    @keyframes hist-in{ from{opacity:0; transform:translateY(10px) scale(.97);} to{opacity:1; transform:none;} }
+    @keyframes hist-out{ to{opacity:0; transform:translateY(6px) scale(.98);} }
     .hist-where{ font-size:.82rem; line-height:1.45; color:var(--sub); margin:.2rem 0 .7rem; overflow-wrap:anywhere; }
     /* inset:0 fills the whole fixed viewport INCLUDING the safe areas (viewport-fit=cover),
        so the home-indicator strip shows scene, not the body's flat color. */
@@ -701,6 +711,7 @@
     @media (prefers-reduced-motion: reduce){
       .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
+      .mr-alert-ico,.ico-swap,.hist-scrim,.hist-scrim .hist-card{ animation:none; }
       .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.scene,.scene *{ animation:none; }
     }
     `;
@@ -1281,7 +1292,8 @@
       return (
         <>
           <button className="mr-alert" onClick={show} title={label} aria-label={`Sync with your ${other}: ${label}`}>
-            <span className={"mr-alert-ico" + (status === "connected" ? " on" : "")} aria-hidden="true">
+            <span key={status === "connected" ? "on" : status === "offline" || status === "unpaired" ? "off" : "idle"}
+              className={"mr-alert-ico" + (status === "connected" ? " on" : "")} aria-hidden="true">
               <SyncIcon off={status === "offline" || status === "unpaired"} />
             </span>
           </button>
@@ -1437,7 +1449,15 @@
           window.addEventListener("focus", () => refresh());
           refresh();
         },
-        runs: () => Object.values(runs),
+        // Start over on a logged run: a newer copy marked deleted, so the other device drops it too.
+        remove: (mode, startedAt) => {
+          const n = `${mode}-${startedAt}.json`, cur = runs[n];
+          if (!cur || cur.deleted) return;
+          runs[n] = { ...cur, deleted: true, endedAt: Math.max(Date.now(), cur.endedAt + 1) };
+          pending[n] = 0;
+          persist(); notify(); soon();
+        },
+        runs: () => Object.values(runs).filter((r) => !r.deleted),
         folder: () => folder,
         pick: () => HistoryDir.pick().then(() => { Object.keys(seen).forEach((k) => delete seen[k]); return refresh(); }),
         watch: (cb) => { watchers.add(cb); return () => { watchers.delete(cb); }; },
@@ -1446,21 +1466,26 @@
 
     const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
     const MODE_ICON = { morning: "☀", night: "☾" };
+    // Shorter step names for the calendar (also tidies runs logged under older wording).
+    function histStepName(s) {
+      if (s.startsWith("Make sure snacks")) return s.replace(/\s*\(.*\)$/, "");
+      s = s.replace(/\s*\(≈20m\)/, "");
+      return /^Do (mobility|neck|isometric|skincare)/.test(s) ? s[3].toUpperCase() + s.slice(4) : s;
+    }
     function HistoryRun({ run }) {
       const [open, setOpen] = useState(false);
-      const skips = run.steps.filter((s) => s.status === "skipped").length;
       return (
         <li className="hist-run">
           <button className="hist-run-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
             <span className={"hist-dot " + run.mode} aria-hidden="true" />
             <span className="hist-run-name">{MODE_ICON[run.mode]} {MODE_META[run.mode].label}</span>
-            <span className="hist-run-meta">{fmtClock(run.startedAt)}–{fmtClock(run.endedAt)} · {fmt(runSecs(run))}{skips ? ` · ${skips} skipped` : ""}</span>
+            <span className="hist-run-meta">{fmtClock(run.startedAt)}–{fmtClock(run.endedAt)} · {fmt(runSecs(run))}</span>
           </button>
           {open && (
             <ul className="hist-steps">
               {run.steps.map((s, i) => (
                 <li key={i} className={s.status === "skipped" ? "skipped" : ""}>
-                  <span className="db-name">{s.name}</span>
+                  <span className="db-name">{histStepName(s.name)}</span>
                   <span className="db-time">{s.status === "skipped" ? "skipped" : fmt(s.secs)}</span>
                 </li>
               ))}
@@ -1469,8 +1494,13 @@
         </li>
       );
     }
-    function HistoryCalendar({ onClose }) {
+    function HistoryCalendar({ onClose, closing }) {
       const [, bump] = useState(0);
+      useEffect(() => {
+        const k = (e) => { if (e.key === "Escape") onClose(); };
+        window.addEventListener("keydown", k);
+        return () => window.removeEventListener("keydown", k);
+      }, [onClose]);
       useEffect(() => History.watch(() => bump((n) => n + 1)), []);
       useEffect(() => { History.refresh(); }, []);
       const today = ymd(new Date());
@@ -1490,7 +1520,7 @@
       const [msg, setMsg] = useState("");
       const pick = () => { setMsg(""); History.pick().catch((e) => { if (!/cancel/i.test(String(e && e.message))) setMsg("Couldn't open that folder."); }); };
       return (
-        <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className={"sync-scrim hist-scrim" + (closing ? " out" : "")} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
           <div className="hist-card" role="dialog" aria-modal="true" aria-label="History">
             <div className="hist-head">
               <button className="hist-nav" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
@@ -1510,19 +1540,16 @@
             {sel && <p className="hist-sel">{selLabel}</p>}
             {sel && (picked.length ? <ul className="hist-runs">{picked.map((r) => <HistoryRun key={runName(r)} run={r} />)}</ul>
               : <p className="hist-none">No finished routines.</p>)}
-            <div className="hist-foot">
-              <p className="hist-where">
-                {f && f.local ? "Saved on this device only."
-                  : !f ? "Checking iCloud Drive…"
-                  : f.ok ? `Saved to ${f.folder}` + (f.error ? ` · last save failed: ${f.error}` : "")
-                  : f.error ? `Can't open the history folder: ${f.error}` : "Choose a folder in iCloud Drive to keep your history there and see it on your other devices."}
-              </p>
-              {msg && <p className="hist-where">{msg}</p>}
-              <div className="sync-btns">
-                {HistoryDir && <button className={f && f.ok ? "mr-ghost" : "mr-btn"} onClick={pick}>{f && f.ok ? "Change folder" : "Choose iCloud folder"}</button>}
-                <button className="mr-ghost" onClick={onClose}>Close</button>
+            {/* Only when there's nowhere to save yet (or it broke): otherwise the folder needs no mention. */}
+            {HistoryDir && f && !f.ok && !f.local && (
+              <div className="hist-foot">
+                <p className="hist-where">
+                  {f.error ? `Can't open the history folder: ${f.error}` : "Choose a folder in iCloud Drive to keep your history there and see it on your other devices."}
+                </p>
+                {msg && <p className="hist-where">{msg}</p>}
+                <button className="mr-btn" onClick={pick}>Choose iCloud folder</button>
               </div>
-            </div>
+            )}
           </div>
         </div>
       );
@@ -1538,12 +1565,17 @@
     }
     function HistoryButton() {
       const [open, setOpen] = useState(false);
+      const [closing, setClosing] = useState(false);
+      const close = useCallback(() => {
+        setClosing(true);
+        setTimeout(() => { setOpen(false); setClosing(false); }, 180);   // the length of hist-out
+      }, []);
       return (
         <>
           <button className="mr-alert" onClick={() => setOpen(true)} title="History" aria-label="History">
             <span className="mr-alert-ico" aria-hidden="true">🗓</span>
           </button>
-          {open && <HistoryCalendar onClose={() => setOpen(false)} />}
+          {open && <HistoryCalendar onClose={close} closing={closing} />}
         </>
       );
     }
@@ -1569,6 +1601,9 @@
       const [skipped, setSkipped] = useState([]);   // indexes of the steps skipped in this run
       const skippedRef = useRef([]);
       const [confirmRestart, setConfirmRestart] = useState(false);
+      const [askStartOver, setAskStartOver] = useState(false);
+      const [, historyChanged] = useState(0);
+      useEffect(() => History.watch(() => historyChanged((n) => n + 1)), []);
       const ctaRef = useRef(null);
       const lastTickRef = useRef(null);   // last moment credited to the current step (see stopwatch below)
 
@@ -1679,6 +1714,20 @@
         setPos(0); setTimes({}); save(0, {}, true);
         dropPanels(mode);
       }, [save, mode]);
+
+      // Restarting deletes the run from history if it was already logged.
+      const startOver = useCallback(() => {
+        if (startedRef.current) History.remove(mode, startedRef.current);
+        resetRun();
+      }, [mode, resetRun]);
+      // Opens the done screen on today's logged run. Nothing is saved until you change something.
+      const review = useCallback((r) => {
+        const t = {}, sk = [];
+        r.steps.forEach((s, i) => { t[i] = s.secs; if (s.status === "skipped") sk.push(i); });
+        startedRef.current = r.startedAt; endedRef.current = r.endedAt; skippedRef.current = sk;
+        setStartedAt(r.startedAt); setEndedAt(r.endedAt); setSkipped(sk); setTimes(t);
+        setPos(STEPS_BY_MODE[mode].length + 1);
+      }, [mode]);
 
       const go = useCallback((next) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
@@ -1840,6 +1889,8 @@
       const isMeditate = isStep && stepText.toLowerCase().includes("meditate");
       const isPanel = isPsycho || isMobility || isWalk;
       const link = isStep ? stepLink(stepText) : null;
+      // One run per routine per day: once it's logged, the opening page offers it for review instead.
+      const logged = isIntro ? History.runs().find((r) => r.mode === mode && r.day === historyDay(Date.now())) : null;
 
       return (
         <div className="mr-root" data-theme={theme} style={rootStyle}>
@@ -1852,7 +1903,7 @@
               {NativeAlarm && (
               <button className="mr-alert" onClick={toggleAlert} title={timerAlert === "notify" ? "Notification" : "Alarm"}
                 aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
-                <span className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
+                <span key={timerAlert} className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
               </button>
               )}
               {SyncLink && <SyncButton />}
@@ -1860,7 +1911,7 @@
             )}
             {isIntro && (
               <button className="mr-theme" onClick={toggleMode} aria-label="Switch between morning and night routine">
-                {mode === "night" ? "☀" : "☾"}
+                <span key={mode} className="ico-swap">{mode === "night" ? "☀" : "☾"}</span>
               </button>
             )}
 
@@ -1875,7 +1926,7 @@
                       <span className="mr-watch" aria-label="time elapsed since starting">{fmt(totalSec)}</span>
                       <button
                         className={"mr-restart" + (confirmRestart ? " armed" : "")}
-                        onClick={() => { if (confirmRestart) { setConfirmRestart(false); resetRun(); } else setConfirmRestart(true); }}
+                        onClick={() => { if (confirmRestart) { setConfirmRestart(false); startOver(); } else setConfirmRestart(true); }}
                         aria-label={confirmRestart ? "Tap again to restart the routine" : "Restart the routine"}
                       >↺</button>
                     </span>
@@ -1886,7 +1937,9 @@
             </header>
 
             {(isIntro || launching) && INTRO_LINE[mode] && (
-              <p className={"mr-intro-line" + (launching ? " out" : "")} key={mode}>{INTRO_LINE[mode]}</p>
+              <p className={"mr-intro-line" + (launching ? " out" : "")} key={mode + !!logged}>
+                {logged ? `${MODE_META[mode].label} routine done for today` : INTRO_LINE[mode]}
+              </p>
             )}
 
             <main className={"mr-main" + (isPanel ? " panel" : "")}>
@@ -1907,9 +1960,9 @@
               <button
                 ref={ctaRef}
                 className={"cta " + (isIntro ? "cta-intro enter" : "cta-step")}
-                onClick={isIntro ? begin : () => advance(false)}
+                onClick={isIntro ? (logged ? () => review(logged) : begin) : () => advance(false)}
               >
-                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{MANTRA[mode]}</span>
+                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{logged ? "Review your routine" : MANTRA[mode]}</span>
                 <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>Done</span>
               </button>
             )}
@@ -1936,9 +1989,21 @@
                   </ul>
                 </div>
                 <div className="done-actions">
-                  <button className="mr-btn done-restart" onClick={resetRun}>Start over</button>
+                  <button className="mr-btn done-restart" onClick={() => setAskStartOver(true)}>Start over</button>
                   <button className="mr-ghost done-back" onClick={() => go(N)}>‹ Back</button>
                 </div>
+                {askStartOver && (
+                  <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) setAskStartOver(false); }}>
+                    <div className="sync-card" role="alertdialog" aria-modal="true" aria-label="Start over?">
+                      <p className="sync-title">Start over?</p>
+                      <p className="sync-text">This deletes this {MODE_META[mode].label.toLowerCase()} routine from your history.</p>
+                      <div className="sync-btns">
+                        <button className="mr-btn" onClick={() => { setAskStartOver(false); startOver(); }}>Start over</button>
+                        <button className="mr-ghost" onClick={() => setAskStartOver(false)}>Cancel</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>

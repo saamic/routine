@@ -9,6 +9,7 @@ public class RoutineBridgeViewController: CAPBridgeViewController {
     override public func capacitorDidLoad() {
         bridge?.registerPluginInstance(RoutineAlarmPlugin())
         bridge?.registerPluginInstance(RoutineSyncPlugin())
+        bridge?.registerPluginInstance(RoutineHistoryPlugin())
     }
 }
 

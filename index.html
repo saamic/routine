@@ -2046,7 +2046,7 @@
                   <div className="mr-eyebrow-row">
                     {menu}
                     <span className={"mr-eyebrow" + (paused ? " on" : "")}>
-                      {`${paused ? "Paused" : MODE_META[mode].label} · step ${pos}/${N}`}
+                      {`${paused ? "Paused · " : ""}step ${pos}/${N}`}
                     </span>
                     <span className="mr-watch-row">
                       <span className="mr-watch" aria-label="time elapsed since starting">{fmt(totalSec)}</span>

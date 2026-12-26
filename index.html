@@ -1356,9 +1356,9 @@
     const HISTORY_KEY = "routine-history";
     const HISTORY_WAIT_MS = 10 * 60 * 1000;
     const HistoryDir = window.RoutineHistory || null;
-    // The day a run counts for: its start minus 4 hours, so a 12:30 AM night run belongs to the evening
+    // The day a run counts for: its start minus 5 hours (the 5 AM switch), so a 4:30 AM night run belongs to the evening
     // before. (Not routineDay(): that rolls over at 1 PM and would file every morning under yesterday.)
-    const historyDay = (ms) => ymd(new Date(ms - 4 * 3600 * 1000));
+    const historyDay = (ms) => ymd(new Date(ms - 5 * 3600 * 1000));
     // A run as saved, from a finished progress record.
     function makeRun(mode, p) {
       const steps = STEPS_BY_MODE[mode];

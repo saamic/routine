@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024"><defs>
+  <linearGradient id="Aday" x1='0' y1='0' x2='0' y2='1'><stop offset="0" stop-color="#2A1A2B" stop-opacity="1"/><stop offset="0.55" stop-color="#4A2530" stop-opacity="1"/><stop offset="1" stop-color="#7A3B2E" stop-opacity="1"/></linearGradient><linearGradient id="Anight" x1='0' y1='0' x2='0' y2='1'><stop offset="0" stop-color="#070A12" stop-opacity="1"/><stop offset="1" stop-color="#0F1522" stop-opacity="1"/></linearGradient><radialGradient id="Asun"><stop offset="0" stop-color="#FFD996" stop-opacity="1"/><stop offset="1" stop-color="#E8913A" stop-opacity="1"/></radialGradient><radialGradient id="Ahalo"><stop offset="0" stop-color="#F0963C" stop-opacity="0.55"/><stop offset="0.55" stop-color="#F0963C" stop-opacity="0.32"/><stop offset="1" stop-color="#F0963C" stop-opacity="0"/></radialGradient>
+  <linearGradient id="Aedge" gradientUnits='userSpaceOnUse' x1='0' y1='512' x2='512' y2='0'><stop offset="0" stop-color="#000" stop-opacity="0"/></linearGradient>
+  <linearGradient id="Adawn" gradientUnits='userSpaceOnUse' x1='126' y1='126' x2='256' y2='256'><stop offset="0" stop-color="#000" stop-opacity="0"/></linearGradient>
+  <clipPath id="Ac"><path d="M0 0H512L0 512Z"/></clipPath></defs>
+  <rect width="512" height="512" fill="url(#Anight)"/>
+  <path d="M0 0H512L0 512Z" fill="url(#Aday)"/><path d="M0 0H512L0 512Z" fill="url(#Adawn)"/>
+  <g clip-path="url(#Ac)"><circle cx="154" cy="154" r="150" fill="url(#Ahalo)"/></g>
+  <circle cx="154" cy="154" r="82" fill="url(#Asun)"/>
+  
+  <path d="M392.5 286.5 A80 80 0 1 1 286.5 392.5 A76 76 0 0 0 392.5 286.5 Z" fill="#DCE5F2"/>
+  <circle cx="425" cy="282" r="6" fill="#DCE5F2"/><circle cx="471" cy="343" r="6" fill="#DCE5F2"/><circle cx="461" cy="410" r="6" fill="#DCE5F2"/><circle cx="282" cy="440" r="6" fill="#DCE5F2"/><circle cx="328" cy="476" r="6" fill="#DCE5F2"/></svg>

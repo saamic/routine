@@ -27,6 +27,7 @@
     "directories": { "output": "dist" },
     "icon": "../icon-512.png",
     "mac": {
+      "icon": "icon.icon",
       "category": "public.app-category.lifestyle",
       "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
       "identity": "-",

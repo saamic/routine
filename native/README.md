@@ -25,6 +25,11 @@ the timer chime sounds when the ringer switch is on silent and doesn't stop your
 from `icon-512.png` (Android adaptive icon sized so launcher masks don't clip the sun/moon), and
 plain launch screens in the app's light/dark background colours.
 
+The iPhone and Mac apps also have a dark icon, which the system uses when icons are set to Dark. Its
+source is `icon-dark.svg`; after changing it, export a 1024px PNG over both
+`ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark-512@2x.png` and
+`../desktop/icon.icon/Assets/dark.png`. Building the Mac icon needs Xcode 26 or later.
+
 ## Requirements
 
 - Node **24+** (Capacitor 9's CLI refuses to run on older Node)

@@ -82,7 +82,7 @@
       "Meditate",
       "Briefly clean room",
       "Walk and joint rollout",
-      "Do mobility training (≈20m)",
+      "Do mobility training",
       "Do neck training",
       "Do isometric pull-up hold (left biceps — underhand grip, ≈30–45s, a few rounds)",
       "Aesthetic check",
@@ -148,14 +148,21 @@
     // instead of trying to stay alive, every panel writes its state as it changes and restores it
     // on load. Records are stamped with the routine day so they expire with the day's progress.
     const panelKey = (m, p) => `routine-panel-${m}-${p}`;
+    const modeOf = (k) => k.split("-")[2];   // of a progress or panel key
+    // The day a mode's saved records must carry to still count: today's, except that a run that was
+    // paused keeps its own day until `keepUntil`, so it can be finished after the 1 PM rollover.
+    function runDay(m) {
+      try { const r = JSON.parse(localStorage.getItem(progKey(m))); if (r && r.keepUntil > Date.now()) return r.day; } catch (e) {}
+      return routineDay();
+    }
     function loadPanel(k) {
       if (!k) return null;
-      try { const s = JSON.parse(localStorage.getItem(k)); return s && s.day === routineDay() ? s : null; } catch (e) { return null; }
+      try { const s = JSON.parse(localStorage.getItem(k)); return s && s.day === runDay(modeOf(k)) ? s : null; } catch (e) { return null; }
     }
     // `quiet`: housekeeping rather than something the user did, so it never overrides the other device.
     function savePanel(k, v, quiet = false) {
       if (!k) return;
-      const s = JSON.stringify({ ...v, day: routineDay() });
+      const s = JSON.stringify({ ...v, day: runDay(modeOf(k)) });
       try { if (localStorage.getItem(k) === s) return; } catch (e) {}
       Sync.put(k, s, !quiet);
     }
@@ -187,7 +194,7 @@
       const stamps = (SyncLink && parse(get(STAMPS_KEY))) || {};
       const saveStamps = () => { try { localStorage.setItem(STAMPS_KEY, JSON.stringify(stamps)); } catch (e) {} };
       const write = (k, s) => { try { localStorage.setItem(k, s); } catch (e) {} };
-      const progressOf = (k) => parse(get(progKey(k.split("-")[2]))) || {};
+      const progressOf = (k) => parse(get(progKey(modeOf(k)))) || {};
       const isPanel = (k) => /^routine-panel-(morning|night)-\d+$/.test(k);
       const isProgress = (k) => k === progKey("morning") || k === progKey("night");
       let last = Object.values(stamps).reduce((a, b) => Math.max(a, b), 0);
@@ -199,7 +206,7 @@
         const s = get(k);
         if (s == null) return 0;
         const r = isProgress(k) ? parse(s) : null;
-        return r && r.pos > 0 && r.day === routineDay() && r.at ? r.at : SyncLink && SyncLink.role === "phone" ? 2 : 1;
+        return r && r.pos > 0 && r.day === runDay(modeOf(k)) && r.at ? r.at : SyncLink && SyncLink.role === "phone" ? 2 : 1;
       };
       let connected = false;
       const send = (m) => { if (connected) SyncLink.send(JSON.stringify(m)); };
@@ -215,7 +222,7 @@
           const k = localStorage.key(i);
           if (k !== MODE_KEY && !isProgress(k) && !isPanel(k)) continue;
           const v = get(k);
-          if (k !== MODE_KEY && (parse(v) || {}).day !== routineDay()) continue;
+          if (k !== MODE_KEY && (parse(v) || {}).day !== runDay(modeOf(k))) continue;
           items[k] = { ts: stampOf(k), v };
         }
         return items;
@@ -234,7 +241,7 @@
           const k = progKey(m);
           if (!newer(k)) continue;
           const next = parse(items[k].v);
-          if (!next || next.day !== routineDay()) continue;
+          if (!next || (next.day !== routineDay() && !(next.keepUntil > Date.now()))) continue;
           const before = progressOf(k).resetAt;
           take(k, next);
           if (next.resetAt && next.resetAt !== before) dropPanels(m, (p) => stampOf(p) <= next.resetAt);
@@ -242,7 +249,7 @@
         for (const k of Object.keys(items)) {
           if (!isPanel(k) || !newer(k) || items[k].ts <= (progressOf(k).resetAt || 0)) continue;
           const next = parse(items[k].v);
-          if (!next || next.day !== routineDay()) continue;
+          if (!next || next.day !== runDay(modeOf(k))) continue;
           mirrored.add(k); take(k, next);
         }
         if (!changed.length) return;
@@ -310,10 +317,11 @@
     // and each new morning starts fresh. (Shifting the clock back RESET_HOUR hours makes the
     // calendar date flip at RESET_HOUR.)
     const RESET_HOUR = 13;
+    const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     function routineDay() {
       const d = new Date();
       d.setHours(d.getHours() - RESET_HOUR);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return ymd(d);
     }
     function fmt(sec) { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
     // wall-clock time of day for the start/finish stamps on the done screen
@@ -365,12 +373,19 @@
     .mr-theme:hover{ color:var(--txt); transform:rotate(12deg); }
     .mr-corner{ position:absolute; top:calc(1rem + env(safe-area-inset-top)); left:calc(1.1rem + env(safe-area-inset-left)); z-index:6; display:flex; }   /* above .mr-theme, for the sync sheet */
     .mr-alert{
-      appearance:none; border:none; background:none; cursor:pointer; padding:.45rem .6rem; border-radius:999px;
+      appearance:none; border:none; background:none; cursor:pointer; padding:.5rem .55rem; border-radius:999px;
       display:flex; align-items:center; gap:.35rem; font:inherit; font-size:.8rem; line-height:1; letter-spacing:.02em;
       color:var(--sub); transition:color 160ms ease;
     }
     .mr-alert:hover{ color:var(--txt); }
-    .mr-alert-ico{ font-size:1rem; }
+    /* Icons only: each icon shows its state, and the button's aria-label says it. */
+    .mr-alert-ico{ font-size:1.25rem; display:flex; }
+    .mr-alert-ico svg{ width:1.15em; height:1.15em; }
+    .mr-alert-ico.on{ color:var(--accent); }
+    /* icons are keyed by their state, so a change remounts them and plays this */
+    .mr-alert-ico, .ico-swap{ animation:ico-swap 280ms cubic-bezier(.22,1,.36,1) both; }
+    .ico-swap{ display:inline-block; }
+    @keyframes ico-swap{ from{opacity:0; transform:scale(.6) rotate(-25deg);} to{opacity:1; transform:none;} }
     .sync-scrim{ position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:1.6rem;
       background:rgba(0,0,0,.35); animation:mr-fadein 160ms ease both; }
     .sync-card{ box-sizing:border-box; width:100%; max-width:20rem; padding:1.6rem 1.4rem 1.1rem; border-radius:1.2rem; text-align:center;
@@ -380,24 +395,43 @@
     .sync-code{ font-size:2.1rem; font-variant-numeric:tabular-nums; letter-spacing:.08em; margin:0 0 .8rem; }
     .sync-btns{ display:flex; flex-direction:column; align-items:center; gap:.3rem; }
     .mr-top{ min-height:3.2rem; flex:0 0 auto; }
-    .mr-eyebrow-row{ display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.85rem; }
-    .mr-eyebrow{ font-size:.78rem; letter-spacing:.13em; text-transform:uppercase; color:var(--sub); }
-    .mr-watch-row{ display:flex; align-items:center; gap:.35rem; flex:0 0 auto; }
+    .mr-eyebrow-row{ display:flex; align-items:center; gap:.6rem; margin-bottom:.85rem; }
+    .mr-eyebrow{ font-size:.78rem; white-space:nowrap; letter-spacing:.11em; text-transform:uppercase; color:var(--sub); }
+    .mr-watch-row{ display:flex; align-items:center; gap:.35rem; flex:0 0 auto; margin-left:auto; }
     .mr-watch{ font-size:.85rem; font-variant-numeric:tabular-nums; color:var(--sub); letter-spacing:.02em; flex:0 0 auto; }
-    /* Restart lives beside the stopwatch. It wipes the run, so it arms on the first tap and only
-       fires on a second one — a stray thumb up here would otherwise delete the routine. The armed
-       state fills the glyph and moves the wording into the eyebrow instead of widening the button:
-       a wider button pushes past the right edge on 375px-and-narrower screens. */
-    .mr-restart{ appearance:none; border:none; background:none; cursor:pointer; font-family:inherit; font-size:1rem;
-      line-height:1; color:var(--ghost); width:1.7rem; height:1.7rem; display:inline-flex; align-items:center;
-      justify-content:center; padding:0; border-radius:999px; transition:color 160ms ease, background 160ms ease;
-      /* keep a ~31px tap target without letting it set the eyebrow row's height (which would push
-         the progress bar down a dozen pixels) — the box bleeds into the row's own whitespace. */
-      margin:-.6rem -.15rem; }
-    .mr-restart:hover{ color:var(--txt); }
-    .mr-restart.armed{ background:var(--accent); color:var(--btnTxt); animation:mob-pulse 1s ease-in-out infinite; }
-    .mr-restart:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; }
-    .mr-eyebrow.armed{ color:var(--accent); }
+    /* Pause lives beside the stopwatch. The negative margins keep its tap target out of the row's
+       height, which would push the progress bar down. */
+    .mr-pause{ appearance:none; border:none; background:none; cursor:pointer; font-size:1rem; line-height:1; color:var(--ghost);
+      padding:.5rem; display:inline-flex; border-radius:999px; margin:-.6rem -.5rem -.6rem 0; transition:color 160ms ease; }
+    .mr-pause svg{ width:1.15em; height:1.15em; }
+    .mr-pause:hover{ color:var(--txt); }
+    .mr-pause.on, .mr-eyebrow.on{ color:var(--accent); }
+    .mr-pause:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+    /* Paused: the step stays readable, but only a ringing timer's Stop still works. */
+    .mr-main > *{ transition:opacity 260ms ease; }
+    .mr-main.held > *{ opacity:.4; }
+    .mr-main.held :is(button, a, input):not(.stop){ pointer-events:none; }
+    /* The ⋯ menu. Its icons sit in a row to its right; closed, each is shrunk back onto the dots. The
+       buttons carry the transform rather than the row, because a transformed ancestor would trap the
+       full-screen sheets that History and Sync open. */
+    .mr-menu{ position:relative; z-index:6; display:flex; }
+    .mr-menu-items{ position:absolute; left:100%; top:0; bottom:0; display:flex; align-items:center; }
+    .mr-menu-items .mr-alert{ --i:1; visibility:hidden; opacity:0; transform:translateX(calc(-100% * var(--i))) scale(.2);
+      transition:color 160ms ease, opacity 160ms ease, transform 260ms cubic-bezier(.5,0,.2,1), visibility 0s 260ms; }
+    .mr-menu-items .mr-alert:nth-of-type(2){ --i:2; }
+    .mr-menu-items .mr-alert:nth-of-type(3){ --i:3; }
+    .mr-menu.open .mr-menu-items .mr-alert{ visibility:visible; opacity:1; transform:none;
+      transition:color 160ms ease, opacity 200ms ease, transform 460ms cubic-bezier(.3,1.45,.5,1), visibility 0s;
+      transition-delay:0s, calc(45ms * (var(--i) - 1)), calc(45ms * (var(--i) - 1)), 0s; }
+    .mr-dots > *{ transform-box:fill-box; transform-origin:center; transition:transform 320ms cubic-bezier(.5,0,.2,1), opacity 200ms ease; }
+    .mr-dots path{ opacity:0; transform:rotate(-90deg) scale(.4); }
+    .mr-menu.open .mr-dots circle{ opacity:0; transform:translateX(250%) scale(.6); }
+    .mr-menu.open .mr-dots path{ opacity:1; transform:none; }
+    /* on a step the menu starts the header row, its dots flush with the progress bar */
+    .mr-eyebrow-row .mr-menu{ margin:-.6rem -.3rem -.6rem -.55rem; }
+    .mr-eyebrow{ transition:opacity 200ms ease; }
+    @media (max-width: 374px){ .mr-eyebrow{ font-size:.7rem; letter-spacing:.02em; } }   /* keeps the header row on one line */
+    .mr-menu.open ~ .mr-eyebrow{ opacity:0; }
     .mr-track{ height:2px; width:100%; border-radius:2px; background:var(--track); overflow:hidden; }
     .mr-fill{ height:100%; background:var(--accent); border-radius:2px; transition:width 600ms cubic-bezier(.22,1,.36,1); }
     .mr-main{
@@ -451,7 +485,9 @@
     /* set while the viewport is changing size, so the resting position is re-laid-out instantly
        instead of being animated by the morph transition above. */
     .mr-noanim .cta{ transition:none !important; }
-    .cta-back{ position:fixed; left:0; right:0; bottom:calc(.15rem + env(safe-area-inset-bottom)); text-align:center; z-index:4; }
+    .cta-back{ position:fixed; left:0; right:0; bottom:calc(.15rem + env(safe-area-inset-bottom)); z-index:4;
+      display:flex; justify-content:center; gap:1.4rem; pointer-events:none; }
+    .cta-back > *{ pointer-events:auto; }
     /* Standalone PWA: the fixed containing block already sits above the home-indicator inset, so
        adding env() again double-counts and floats the buttons ~34px too high. Drop it here → sits low. */
     @media (display-mode: standalone){
@@ -537,6 +573,9 @@
 
     /* ── Done-screen outdoors scene (full-screen) ── */
     .done-restart{ min-width:auto; padding:.9rem 2.4rem; }
+    .done-restart > span{ display:inline-block; animation:mr-fadein 220ms ease both; }
+    .db-row{ appearance:none; border:none; background:none; font:inherit; color:inherit; cursor:pointer; padding:0; width:100%;
+      display:flex; align-items:baseline; justify-content:space-between; gap:1rem; text-align:left; }
     /* buttons low over the hills, on a frosted card so they stay legible against the dark green */
     .done-actions{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(.9rem + env(safe-area-inset-bottom));
       width:max-content; max-width:90%; padding:.9rem 1.4rem 1rem; border-radius:1.5rem;
@@ -567,6 +606,47 @@
       padding:.5rem 0; border-bottom:1px solid var(--rowBorder); }
     .db-name{ color:var(--txt); font-size:.92rem; line-height:1.3; }
     .db-time{ color:var(--sub); font-size:.9rem; font-variant-numeric:tabular-nums; flex:0 0 auto; }
+    li.skipped .db-name{ color:var(--sub); text-decoration:line-through; text-decoration-color:var(--rowBorder); }
+    li.skipped .db-time{ font-style:italic; }
+    /* history calendar */
+    .hist-card{ box-sizing:border-box; width:100%; max-width:24rem; max-height:100%; overflow-y:auto; padding:1.1rem 1.1rem .9rem;
+      border-radius:1.2rem; background:var(--card); box-shadow:0 12px 40px var(--shadow); color:var(--txt); }
+    .hist-head{ display:flex; align-items:center; justify-content:space-between; }
+    .hist-month{ font-family:'Fraunces',Georgia,serif; font-size:1.25rem; margin:0; }
+    .hist-nav{ appearance:none; border:none; background:none; cursor:pointer; color:var(--accent); font-size:1.7rem; line-height:1;
+      padding:.1rem .7rem .3rem; border-radius:999px; }
+    .hist-grid{ display:grid; grid-template-columns:repeat(7,1fr); gap:.15rem; margin:.5rem 0 .6rem; text-align:center; }
+    .hist-wd{ font-size:.64rem; letter-spacing:.1em; color:var(--sub); padding:.2rem 0 .3rem; }
+    .hist-day{ appearance:none; border:none; background:none; cursor:pointer; font:inherit; font-size:.9rem; color:var(--txt);
+      font-variant-numeric:tabular-nums; aspect-ratio:1; border-radius:.7rem; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:.22rem; padding:0; }
+    .hist-day.today{ box-shadow:inset 0 0 0 1.5px var(--accent); }
+    .hist-day.sel{ background:var(--accent); color:var(--btnTxt); }
+    .hist-dots{ display:flex; gap:.2rem; height:.4rem; }
+    .hist-dot{ display:inline-block; width:.4rem; height:.4rem; border-radius:50%; flex:0 0 auto; }
+    .hist-dot.morning{ background:#E2A43C; }
+    .hist-dot.night{ background:#6E8FD2; }
+    .hist-day.sel .hist-dot{ box-shadow:0 0 0 1.5px var(--card); }
+    .hist-sel{ font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--sub); margin:.3rem 0 .4rem; }
+    .hist-none{ font-size:.9rem; color:var(--sub); margin:0 0 .6rem; }
+    .hist-runs{ list-style:none; margin:0 0 .6rem; padding:0; }
+    .hist-run{ border-bottom:1px solid var(--rowBorder); }
+    .hist-run-head{ appearance:none; border:none; background:none; cursor:pointer; font:inherit; color:var(--txt); width:100%;
+      display:flex; align-items:center; gap:.5rem; padding:.6rem 0; text-align:left; }
+    .hist-run-name{ font-size:.95rem; white-space:nowrap; }
+    .hist-run-meta{ margin-left:auto; white-space:nowrap; font-size:.8rem; color:var(--sub); font-variant-numeric:tabular-nums; }
+    .hist-steps{ list-style:none; margin:0 0 .5rem; padding:0 0 0 .9rem; }
+    .hist-steps li{ display:flex; align-items:baseline; justify-content:space-between; gap:1rem; padding:.3rem 0; }
+    .hist-steps .db-name{ font-size:.86rem; }
+    .hist-steps .db-time{ font-size:.84rem; }
+    .hist-foot{ text-align:center; margin-top:.4rem; }
+    .hist-scrim{ padding:1rem; }
+    .hist-scrim .hist-card{ animation:hist-in 260ms cubic-bezier(.22,1,.36,1) both; }
+    .hist-scrim.out{ animation:mr-fadeout 180ms ease both; }
+    .hist-scrim.out .hist-card{ animation:hist-out 180ms ease both; }
+    @keyframes hist-in{ from{opacity:0; transform:translateY(10px) scale(.97);} to{opacity:1; transform:none;} }
+    @keyframes hist-out{ to{opacity:0; transform:translateY(6px) scale(.98);} }
+    .hist-where{ font-size:.82rem; line-height:1.45; color:var(--sub); margin:.2rem 0 .7rem; overflow-wrap:anywhere; }
     /* inset:0 fills the whole fixed viewport INCLUDING the safe areas (viewport-fit=cover),
        so the home-indicator strip shows scene, not the body's flat color. */
     /* extend below the viewport bottom by the safe-area inset so the standalone PWA's
@@ -637,23 +717,33 @@
       .step-time{ font-size:4.4rem; }
       .mob-head{ font-size:2rem; }
       .done-summary{ max-width:28rem; }
+      .mob-scroll > .ph-list{ max-width:44rem; margin-left:auto; margin-right:auto; }   /* a readable line length */
     }
-    /* Room for two columns: checklists and the adjustments list flow down, then across; the
+    /* Room for two columns: checklists flow down, then across; the
        time breakdown splits in half (--rows is set on the list). */
     @media (min-width: 1000px) and (min-height: 560px){
       .mob-scroll > div{ column-count:2; column-gap:2.6rem; }
       .mob-scroll > div > .mob-section{ column-span:all; }
       .mob-item{ break-inside:avoid; }
-      .mob-scroll > .ph-list{ column-count:2; column-gap:3rem; }
-      .ph-d0 > .ph-li{ break-inside:avoid; }
       .done-summary{ max-width:46rem; }
       .done-breakdown{ display:grid; grid-template-rows:repeat(var(--rows), auto); grid-auto-flow:column;
         grid-auto-columns:1fr; column-gap:2.4rem; }
     }
+    /* With a mouse (the desktop app, a desktop browser) there is no home-indicator inset, so the bottom
+       buttons would sit almost on the window's edge. Lift them by the iPhone's 34px inset so they rest
+       where they do on the phone. */
+    @media (hover: hover) and (pointer: fine){
+      .cta{ bottom:calc(2.8rem + 34px); }
+      .cta-back{ bottom:calc(.15rem + 34px); }
+      .done-actions{ bottom:calc(.9rem + 34px); }
+      .done-summary{ bottom:calc(9rem + 34px); }
+    }
     @media (prefers-reduced-motion: reduce){
-      .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
+      .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta,.mr-main > *,.mr-dots > *,.mr-eyebrow,
+      .mr-menu .mr-menu-items .mr-alert, .mr-menu.open .mr-menu-items .mr-alert{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
-      .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.scene,.scene *{ animation:none; }
+      .mr-alert-ico,.ico-swap,.hist-scrim,.hist-scrim .hist-card{ animation:none; }
+      .mob-chip.stop,.step-go.stop,.step-time.ring,.done-restart > span,.scene,.scene *{ animation:none; }
     }
     `;
 
@@ -717,8 +807,9 @@
     // Kept as a hook so call sites are unchanged; the audio itself is a shared singleton.
     function useAudio() { return AudioKit; }
 
-    function useWakeLock() {
+    function useWakeLock(on) {
       useEffect(() => {
+        if (!on) return;
         let lock = null;
         const request = async () => {
           try {
@@ -736,7 +827,7 @@
           window.removeEventListener("pointerdown", request);
           try { if (lock && !lock.released) lock.release(); } catch (e) {}
         };
-      }, []);
+      }, [on]);
     }
 
     // System alarms, iOS app only: window.RoutineNativeAlarm is defined by native/src/native-shim.js
@@ -775,6 +866,7 @@
     // `mirrored`: on mount, the countdown came from the other device (see Sync), so this one has no
     // alarm for it yet. mirror() does the same for a timer that is already on screen. onExpire gets
     // the deadline that passed: both devices share it, so they describe the same ring identically.
+    const liveTimer = { pause: null };   // pauses the countdown running on screen, if any (for the routine's Pause)
     function useCountdown(onExpire, initial = 0, deadline = null, alarm = null) {
       const live = deadline && deadline > Date.now() ? deadline : null;
       const [remaining, setRemaining] = useState(() => (live ? Math.max(0, Math.round((live - Date.now()) / 1000)) : initial));
@@ -825,12 +917,14 @@
 
       useEffect(() => {
         if (!running) return;
+        liveTimer.pause = pause;
         sync();
         const id = setInterval(sync, 500);
         const onVis = () => { if (document.visibilityState === "visible") sync(); };
         document.addEventListener("visibilitychange", onVis);
         window.addEventListener("focus", onVis);
         return () => {
+          liveTimer.pause = null;
           clearInterval(id);
           document.removeEventListener("visibilitychange", onVis);
           window.removeEventListener("focus", onVis);
@@ -1232,8 +1326,11 @@
       }[status];
       return (
         <>
-          <button className="mr-alert" onClick={show} aria-label={`Sync with your ${other}: ${label}`}>
-            <span className="mr-alert-ico" aria-hidden="true">⇄</span>{label}
+          <button className="mr-alert" onClick={show} title={label} aria-label={`Sync with your ${other}: ${label}`} aria-haspopup="dialog">
+            <span key={status === "connected" ? "on" : status === "offline" || status === "unpaired" ? "off" : "idle"}
+              className={"mr-alert-ico" + (status === "connected" ? " on" : "")} aria-hidden="true">
+              <SyncIcon off={status === "offline" || status === "unpaired"} />
+            </span>
           </button>
           {open && (
             <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) hide(); }}>
@@ -1254,8 +1351,319 @@
       );
     }
 
+    // Leaving a step leaves its timer running (Done mid-meditation still rings), but a skipped step's
+    // timer is over: stop its system alarm, and on the device that skipped, clear the running timer
+    // from the step's panel so it comes back idle (and the other device mirrors that).
+    function stopStepTimer(mode, p, local) {
+      const k = panelKey(mode, p);
+      if (NativeAlarm) NativeAlarm.cancel(alarmId(k));
+      const v = local && loadPanel(k);
+      if (v && (v.endAt || v.paused || v.ring || v.active)) {
+        const { day, ...rest } = v;
+        savePanel(k, { ...rest, active: null, endAt: null, paused: null, ring: null });
+      }
+    }
+
+    // Session history: one JSON file per finished run, in a folder picked in iCloud Drive
+    // (window.RoutineHistory: native/ios/App/App/RoutineHistoryPlugin.swift, desktop/main.js). iCloud
+    // copies the files between devices without looking inside them. Without that bridge (a browser) the
+    // history stays in this device's cache. Only runs that reach the done screen are logged.
+    //   File name: <mode>-<startedAt>.json, so finishing again (Back, then Done) replaces the same file.
+    //   Two copies that differ: the later endedAt wins. On a tie the folder's copy stands, because the
+    //   two devices' stopwatches differ by a few seconds and would otherwise keep overwriting it.
+    //   Only the device where the run was finished writes right away. The other one (it heard over
+    //   Wi-Fi sync) writes only if the file still hasn't shown up HISTORY_WAIT_MS later. That's checked
+    //   whenever the app opens or comes back, since iOS freezes timers in the background.
+    //   list() returns each file's modified time, so only new or changed files are read.
+    // Morning and night switch at 6 o'clock, both for the mode the app opens in and the day a run is logged for.
+    const SWITCH_HOUR = 6;
+    // The routine for the time of day. `slot` names the half-day, so the app switches once at each
+    // 6 o'clock and a manual switch sticks until the next one.
+    const AUTO_MODE_KEY = "routine-mode-slot";
+    function clockMode() {
+      const d = new Date(), h = d.getHours(), night = h >= 12 + SWITCH_HOUR || h < SWITCH_HOUR;
+      d.setHours(h - SWITCH_HOUR);
+      return { mode: night ? "night" : "morning", slot: ymd(d) + (night ? "-night" : "-morning") };
+    }
+    // How long a paused run is kept: until the next morning starts.
+    function nextMorning() {
+      const d = new Date();
+      if (d.getHours() >= SWITCH_HOUR) d.setDate(d.getDate() + 1);
+      return d.setHours(SWITCH_HOUR, 0, 0, 0);
+    }
+
+    const HISTORY_KEY = "routine-history";
+    const HISTORY_WAIT_MS = 10 * 60 * 1000;
+    const HistoryDir = window.RoutineHistory || null;
+    // The day a run counts for: a night run started before 6 AM belongs to the evening before; a morning
+    // run to the day it starts. (Not routineDay(): that rolls over at 1 PM.)
+    const historyDay = (ms, mode) => ymd(new Date(mode === "night" ? ms - SWITCH_HOUR * 3600 * 1000 : ms));
+    // A run as saved, from a finished progress record.
+    function makeRun(mode, p) {
+      const steps = STEPS_BY_MODE[mode];
+      if (!steps || !p || !p.startedAt || !p.endedAt || p.pos !== steps.length + 1) return null;
+      const skipped = new Set(p.skipped || []);
+      return {
+        v: 1, mode, day: historyDay(p.startedAt, mode), startedAt: p.startedAt, endedAt: p.endedAt,
+        ...(p.editedAt ? { editedAt: p.editedAt } : {}),
+        tz: -new Date(p.startedAt).getTimezoneOffset(),   // minutes east of UTC: getTimezoneOffset() with its sign flipped
+        steps: steps.map((name, i) => {
+          const pan = loadPanel(panelKey(mode, i + 1));   // a checklist's ticked items
+          return {
+            name, secs: Math.round((p.times || {})[i] || 0), status: skipped.has(i) ? "skipped" : "done",
+            ...(pan && pan.done && pan.done.length ? { checked: pan.done } : {}),
+          };
+        }),
+      };
+    }
+    function validRun(r) {
+      return r && r.v === 1 && (r.mode === "morning" || r.mode === "night") && /^\d{4}-\d\d-\d\d$/.test(r.day) &&
+        Number.isFinite(r.startedAt) && Number.isFinite(r.endedAt) && Array.isArray(r.steps) ? r : null;
+    }
+    const runName = (r) => `${r.mode}-${r.startedAt}.json`;
+    // Which copy of a run is newer: its finish, or a later edit (or deletion) from the done screen.
+    const runStamp = (r) => Math.max(r.endedAt, r.editedAt || 0);
+    const runSecs = (r) => r.steps.reduce((a, s) => a + (s.secs || 0), 0);
+    const History = (() => {
+      let c = null;
+      try { c = JSON.parse(localStorage.getItem(HISTORY_KEY)); } catch (e) {}
+      c = c || {};
+      const runs = c.runs || {};        // file name → run
+      const seen = c.seen || {};        // file name → { m: modified, e: endedAt } of the folder's copy last read
+      const pending = c.pending || {};  // file name → when it may be written (0: finished here, write now)
+      // Best effort: a full cache must never get in the way of saving progress.
+      const persist = () => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify({ runs, seen, pending })); } catch (e) {} };
+      let folder = HistoryDir ? null : { ok: false, local: true };
+      const watchers = new Set();
+      const notify = () => watchers.forEach((cb) => cb());
+      let timer = null;
+      const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 1500); };
+
+      // own: finished on this device. Otherwise it came from the other device's progress over Wi-Fi.
+      const record = (r, own) => {
+        if (!r) return;
+        const n = runName(r), cur = runs[n];
+        if (own) {
+          if (cur && JSON.stringify(cur) === JSON.stringify(r)) return;
+          pending[n] = 0;
+        } else {
+          if (cur && runStamp(cur) >= runStamp(r)) return;
+          if (pending[n] !== 0) pending[n] = pending[n] || Date.now() + HISTORY_WAIT_MS;
+        }
+        runs[n] = r;
+        persist(); notify(); soon();
+      };
+
+      let busy = null, again = false;
+      function refresh() {
+        if (busy) { again = true; return busy; }
+        busy = pass().catch((e) => { folder = { ...(folder || {}), error: String((e && e.message) || e) }; notify(); })
+          .finally(() => { busy = null; persist(); if (again) { again = false; refresh(); } });
+        return busy;
+      }
+      async function pass() {
+        if (!HistoryDir) return;
+        folder = await HistoryDir.status(); notify();
+        if (!folder.ok) return;
+        const files = await HistoryDir.list();
+        const there = new Map(files.map((f) => [f.name, f]));
+        for (const f of files) {
+          const s = seen[f.name];
+          if (!f.downloaded || (s && s.m === f.modified)) continue;
+          let r = null;
+          try { r = validRun(JSON.parse(await HistoryDir.read(f.name))); } catch (e) { continue; }
+          seen[f.name] = { m: f.modified, e: r ? runStamp(r) : null };
+          if (!r || runName(r) !== f.name) continue;
+          const cur = runs[f.name];
+          // A run finished here and not yet written keeps our copy unless the folder's is newer.
+          if (!cur || runStamp(r) > runStamp(cur) || (runStamp(r) === runStamp(cur) && pending[f.name] !== 0)) runs[f.name] = r;
+        }
+        notify();
+        for (const n of Object.keys(pending)) {
+          const r = runs[n], f = there.get(n), s = seen[n];
+          if (!r) { delete pending[n]; continue; }
+          if (f && !(s && s.m === f.modified)) continue;            // there, but not read yet (downloading)
+          if (f && s.e != null && (pending[n] === 0 ? s.e > runStamp(r) : s.e >= runStamp(r))) { delete pending[n]; continue; }
+          if (pending[n] > Date.now()) continue;                     // give the other device's copy time to arrive
+          await HistoryDir.write(n, JSON.stringify(r, null, 1));
+          if (runs[n] === r) delete pending[n];                      // else it changed meanwhile: write again next pass
+        }
+        if (folder.error) { folder = { ...folder, error: null }; notify(); }
+      }
+
+      return {
+        record, refresh,
+        init: () => {
+          for (const m of Object.keys(STEPS_BY_MODE)) Sync.subscribe(progKey(m), (next) => record(makeRun(m, next), false));
+          document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+          window.addEventListener("focus", () => refresh());
+          refresh();
+        },
+        // Start over on a logged run: a newer copy marked deleted, so the other device drops it too.
+        remove: (mode, startedAt) => {
+          const n = `${mode}-${startedAt}.json`, cur = runs[n];
+          if (!cur || cur.deleted) return;
+          runs[n] = { ...cur, deleted: true, editedAt: Math.max(Date.now(), runStamp(cur) + 1) };
+          pending[n] = 0;
+          persist(); notify(); soon();
+        },
+        runs: () => Object.values(runs).filter((r) => !r.deleted),
+        folder: () => folder,
+        pick: () => HistoryDir.pick().then(() => { Object.keys(seen).forEach((k) => delete seen[k]); return refresh(); }),
+        watch: (cb) => { watchers.add(cb); return () => { watchers.delete(cb); }; },
+      };
+    })();
+
+    const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+    const MODE_ICON = { morning: "☀", night: "☾" };
+    // Shorter step names for the calendar (also tidies runs logged under older wording).
+    function histStepName(s) {
+      if (s.startsWith("Make sure snacks")) return s.replace(/\s*\(.*\)$/, "");
+      s = s.replace(/\s*\(≈20m\)/, "");
+      return /^Do (mobility|neck|isometric|skincare)/.test(s) ? s[3].toUpperCase() + s.slice(4) : s;
+    }
+    function HistoryRun({ run }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <li className="hist-run">
+          <button className="hist-run-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <span className={"hist-dot " + run.mode} aria-hidden="true" />
+            <span className="hist-run-name">{MODE_ICON[run.mode]} {MODE_META[run.mode].label}</span>
+            <span className="hist-run-meta">{fmtClock(run.startedAt)}–{fmtClock(run.endedAt)} · {fmt(runSecs(run))}</span>
+          </button>
+          {open && (
+            <ul className="hist-steps">
+              {run.steps.map((s, i) => (
+                <li key={i} className={s.status === "skipped" ? "skipped" : ""}>
+                  <span className="db-name">{histStepName(s.name)}</span>
+                  <span className="db-time">{s.status === "skipped" ? "skipped" : fmt(s.secs)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      );
+    }
+    function HistoryCalendar({ onClose, closing }) {
+      const [, bump] = useState(0);
+      useEffect(() => {
+        const k = (e) => { if (e.key === "Escape") onClose(); };
+        window.addEventListener("keydown", k);
+        return () => window.removeEventListener("keydown", k);
+      }, [onClose]);
+      useEffect(() => History.watch(() => bump((n) => n + 1)), []);
+      useEffect(() => { History.refresh(); }, []);
+      const today = ymd(new Date());
+      const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+      const [sel, setSel] = useState(today);
+      const byDay = {};
+      History.runs().forEach((r) => { (byDay[r.day] = byDay[r.day] || []).push(r); });
+      Object.values(byDay).forEach((l) => l.sort((a, b) => a.startedAt - b.startedAt));
+      const first = month.getDay(), days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      const cells = [];
+      for (let i = 0; i < first; i++) cells.push(null);
+      for (let d = 1; d <= days; d++) cells.push(ymd(new Date(month.getFullYear(), month.getMonth(), d)));
+      const shift = (n) => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + n, 1));
+      const f = History.folder();
+      const picked = sel ? byDay[sel] || [] : [];
+      const selLabel = sel && new Date(sel + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+      const [msg, setMsg] = useState("");
+      const pick = () => { setMsg(""); History.pick().catch((e) => { if (!/cancel/i.test(String(e && e.message))) setMsg("Couldn't open that folder."); }); };
+      return (
+        <div className={"sync-scrim hist-scrim" + (closing ? " out" : "")} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+          <div className="hist-card" role="dialog" aria-modal="true" aria-label="History">
+            <div className="hist-head">
+              <button className="hist-nav" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
+              <p className="hist-month">{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</p>
+              <button className="hist-nav" onClick={() => shift(1)} aria-label="Next month">›</button>
+            </div>
+            <div className="hist-grid">
+              {WEEKDAYS.map((w, i) => <span key={"w" + i} className="hist-wd">{w}</span>)}
+              {cells.map((d, i) => d == null ? <span key={i} /> : (
+                <button key={d} className={"hist-day" + (d === today ? " today" : "") + (d === sel ? " sel" : "")}
+                  onClick={() => setSel(d)} aria-label={d + (byDay[d] ? `, ${byDay[d].length} routine${byDay[d].length > 1 ? "s" : ""}` : "")}>
+                  <span>{+d.slice(8)}</span>
+                  <span className="hist-dots">{(byDay[d] || []).map((r) => <span key={r.startedAt} className={"hist-dot " + r.mode} />)}</span>
+                </button>
+              ))}
+            </div>
+            {sel && <p className="hist-sel">{selLabel}</p>}
+            {sel && (picked.length ? <ul className="hist-runs">{picked.map((r) => <HistoryRun key={runName(r)} run={r} />)}</ul>
+              : <p className="hist-none">No finished routines.</p>)}
+            {/* Only when there's nowhere to save yet (or it broke): otherwise the folder needs no mention. */}
+            {HistoryDir && f && !f.ok && !f.local && (
+              <div className="hist-foot">
+                <p className="hist-where">
+                  {f.error ? `Can't open the history folder: ${f.error}` : "Choose a folder in iCloud Drive to keep your history there and see it on your other devices."}
+                </p>
+                {msg && <p className="hist-where">{msg}</p>}
+                <button className="mr-btn" onClick={pick}>Choose iCloud folder</button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+    // Two opposing arrows; struck through when not connected.
+    function SyncIcon({ off }) {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
+          {off && <path d="M4 21L20 3" />}
+        </svg>
+      );
+    }
+    const PauseIcon = ({ paused }) => (
+      <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+        {paused ? <path d="M8 5l11 7-11 7z" /> : <path d="M7 5h2.5v14H7zM14.5 5H17v14h-2.5z" />}
+      </svg>
+    );
+    // The three dots at the top left, which split into the icon buttons passed as children. Those stay
+    // mounted while closed, so a sheet one of them opens outlives the menu.
+    function TopMenu({ children }) {
+      const [open, setOpen] = useState(false);
+      const ref = useRef(null);
+      useEffect(() => {
+        if (!open) return;
+        const away = (e) => { if (!ref.current.contains(e.target)) setOpen(false); };
+        const esc = (e) => { if (e.key === "Escape") setOpen(false); };
+        document.addEventListener("pointerdown", away);
+        window.addEventListener("keydown", esc);
+        return () => { document.removeEventListener("pointerdown", away); window.removeEventListener("keydown", esc); };
+      }, [open]);
+      const picked = (e) => { if (e.target.closest(".mr-alert[aria-haspopup]")) setOpen(false); };
+      return (
+        <div className={"mr-menu" + (open ? " open" : "")} ref={ref}>
+          <button className="mr-alert" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? "Close menu" : "Menu"}>
+            <span className="mr-alert-ico" aria-hidden="true">
+              <svg className="mr-dots" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
+                <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </span>
+          </button>
+          <div className="mr-menu-items" onClick={picked}>{children}</div>
+        </div>
+      );
+    }
+    function HistoryButton() {
+      const [open, setOpen] = useState(false);
+      const [closing, setClosing] = useState(false);
+      const close = useCallback(() => {
+        setClosing(true);
+        setTimeout(() => { setOpen(false); setClosing(false); }, 180);   // the length of hist-out
+      }, []);
+      return (
+        <>
+          <button className="mr-alert" onClick={() => setOpen(true)} title="History" aria-label="History" aria-haspopup="dialog">
+            <span className="mr-alert-ico" aria-hidden="true">🗓</span>
+          </button>
+          {open && <HistoryCalendar onClose={close} closing={closing} />}
+        </>
+      );
+    }
+
     function Routine() {
-      useWakeLock();
       // Unlock audio on the first tap anywhere, so the chime is armed well before a timer ends.
       useEffect(() => {
         const h = () => AudioKit.unlock();
@@ -1271,8 +1679,18 @@
       // Mirrored into refs so `save` always writes the current values (state lands a tick later).
       const [startedAt, setStartedAt] = useState(null);
       const [endedAt, setEndedAt] = useState(null);
-      const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null);
+      const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null), editedRef = useRef(null);
+      const [editing, setEditing] = useState(false);   // on a step opened from the done screen
+      const [skipped, setSkipped] = useState([]);   // indexes of the steps skipped in this run
+      const skippedRef = useRef([]);
+      // Paused: when it was, or null. The stopwatch stops, and keepUntil lets the run outlive the 1 PM
+      // rollover (see runDay). Both stay with the run, on both devices, until it is resumed or reset.
+      const [paused, setPaused] = useState(null);
+      const pausedRef = useRef(null), keepRef = useRef(null);
+      useWakeLock(!paused);
       const [confirmRestart, setConfirmRestart] = useState(false);
+      const [, historyChanged] = useState(0);
+      useEffect(() => History.watch(() => historyChanged((n) => n + 1)), []);
       const ctaRef = useRef(null);
       const lastTickRef = useRef(null);   // last moment credited to the current step (see stopwatch below)
 
@@ -1281,7 +1699,8 @@
       const theme = MODE_META[mode].theme;
       const isIntro = pos === 0;
       const isDone = pos === N + 1;
-      const isStep = !isIntro && !isDone;
+      // Right after a mode change, pos can still be the other mode's (restore runs after the render).
+      const isStep = pos >= 1 && pos <= N;
       const stepIdx = pos - 1;
       const posRef = useRef(pos);
       posRef.current = pos;
@@ -1293,56 +1712,90 @@
           // default to morning (light); intentionally do NOT follow the OS dark-mode preference
         } catch (e) {}
       }, []);
+      // At launch and on return to the app, switch to the clock's routine (clockMode), unless a run of
+      // the current one is under way (a paused one isn't: it waits in its own mode). Also drops a
+      // finished or paused run left on screen past its day, so the next one starts fresh.
+      useEffect(() => {
+        const auto = () => {
+          try {
+            const { mode: want, slot } = clockMode();
+            const cur = localStorage.getItem(MODE_KEY) || "morning";
+            const p = JSON.parse(localStorage.getItem(progKey(cur)) || "null");
+            const underWay = p && p.pos > 0 && p.pos <= STEPS_BY_MODE[cur].length && !p.paused;
+            const today = p && p.day === runDay(cur);
+            if (p && !today && !underWay && startedRef.current) restore(cur);
+            if (localStorage.getItem(AUTO_MODE_KEY) === slot) return;
+            if (cur !== want && today && underWay) return;
+            localStorage.setItem(AUTO_MODE_KEY, slot);
+            if (cur !== want) { setMode(want); Sync.put(MODE_KEY, want, true); }
+          } catch (e) {}
+        };
+        auto();
+        const onVis = () => { if (document.visibilityState === "visible") auto(); };
+        document.addEventListener("visibilitychange", onVis);
+        window.addEventListener("focus", onVis);
+        return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onVis); };
+      }, []);
       const restore = useCallback((mode) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
-        let p = 0, t = {}, st = null, en = null, rs = null;
+        let p = 0, t = {}, st = null, en = null, rs = null, sk = [], ed = null, pa = null, keep = null;
         try {
           const raw = localStorage.getItem(progKey(mode));
           if (raw) {
             const s = JSON.parse(raw);
-            if (s.day === routineDay() && typeof s.pos === "number") {
+            if (s.day === runDay(mode) && typeof s.pos === "number") {
               p = Math.max(0, Math.min(cap, s.pos)); t = s.times || {};
               st = s.startedAt || null; en = s.endedAt || null; rs = s.resetAt || null;
+              sk = Array.isArray(s.skipped) ? s.skipped : []; ed = s.editedAt || null;
+              pa = s.paused || null; keep = s.keepUntil || null;
               // iOS discards suspended PWAs, and the in-memory stopwatch anchor dies with the
               // page. `at` is the last moment the old page was alive (every save stamps it, and
               // the stopwatch saves each second and on the way to background), so a load mid-step
               // credits the whole dead span to the step that was showing. One recalibration per
               // reload; no save-back needed — the first flush banks it, and until then a repeat
               // discard just recomputes the same span from the still-stored `at`.
-              if (p > 0 && p < cap && Number.isFinite(s.at)) {
+              if (p > 0 && p < cap && !pa && Number.isFinite(s.at)) {
                 const gap = (Date.now() - s.at) / 1000;
                 if (gap > 0) t = { ...t, [p - 1]: (t[p - 1] || 0) + gap };
               }
             }
           }
         } catch (e) {}
-        startedRef.current = st; endedRef.current = en; resetRef.current = rs;
-        setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setLoaded(true);
+        startedRef.current = st; endedRef.current = en; resetRef.current = rs; skippedRef.current = sk; editedRef.current = ed;
+        pausedRef.current = pa; keepRef.current = keep; setPaused(pa);
+        setEditing(false); setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setSkipped(sk); setLoaded(true);
         return p;
       }, []);
       useEffect(() => { restore(mode); }, [mode, restore]);
 
       // `moved`: the user navigated, as opposed to the stopwatch banking time (see Sync)
+      // Reaching the done screen (and the last step's final seconds, banked just after) logs the run.
       const save = useCallback((p, t, moved = false) => {
-        Sync.put(progKey(mode), JSON.stringify({
-          day: routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
-          resetAt: resetRef.current,
+        const rec = {
+          day: keepRef.current ? runDay(mode) : routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
+          resetAt: resetRef.current, skipped: skippedRef.current, editedAt: editedRef.current,
+          paused: pausedRef.current, keepUntil: keepRef.current,
           at: Date.now(),   // last-alive stamp: lets a reload credit the span a discarded page was dead
-        }), moved);
+        };
+        Sync.put(progKey(mode), JSON.stringify(rec), moved);
+        if (p === STEPS_BY_MODE[mode].length + 1) History.record(makeRun(mode, rec), true);
       }, [mode]);
 
       // Follow the other device. A mode change reloads that mode's progress by itself.
       useSynced(MODE_KEY, (m) => setMode(m));
-      const follow = (m) => {
+      const follow = (m, next, prev) => {
+        // A step skipped on the other device: its alarm here (mirrored from there) must not ring.
+        const was = new Set((prev && prev.skipped) || []);
+        ((next && next.skipped) || []).forEach((i) => { if (!was.has(i)) stopStepTimer(m, i + 1, false); });
         if (m !== mode) return;
         // It sent its own stopwatch along, so drop our uncredited time instead of adding it on top.
         const before = posRef.current;
         lastTickRef.current = null;
         if (restore(m) === before && isStep) lastTickRef.current = Date.now();
       };
-      useSynced(progKey("morning"), () => follow("morning"));
-      useSynced(progKey("night"), () => follow("night"));
-      useEffect(() => { Sync.init(); }, []);   // after the subscriptions above
+      useSynced(progKey("morning"), (next, prev) => follow("morning", next, prev));
+      useSynced(progKey("night"), (next, prev) => follow("night", next, prev));
+      useEffect(() => { Sync.init(); History.init(); }, []);   // after the subscriptions above
 
       // Ends the run and returns to the opening page: the stopwatch, the stamps and the panels'
       // scratch state all clear, so the next tap on the mantra starts a genuinely fresh routine
@@ -1351,11 +1804,51 @@
       // freshly emptied `times`.
       const resetRun = useCallback(() => {
         lastTickRef.current = null;
-        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now();
-        setStartedAt(null); setEndedAt(null);
+        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now(); skippedRef.current = []; editedRef.current = null;
+        pausedRef.current = null; keepRef.current = null; setPaused(null);
+        setStartedAt(null); setEndedAt(null); setSkipped([]); setEditing(false);
         setPos(0); setTimes({}); save(0, {}, true);
         dropPanels(mode);
       }, [save, mode]);
+
+      // Restarting deletes the run from history if it was already logged.
+      const startOver = useCallback(() => {
+        if (startedRef.current) History.remove(mode, startedRef.current);
+        resetRun();
+      }, [mode, resetRun]);
+      // Opens the done screen on today's logged run, checklists included. Nothing is saved until you edit.
+      const review = useCallback((r) => {
+        const t = {}, sk = [];
+        r.steps.forEach((s, i) => {
+          t[i] = s.secs;
+          if (s.status === "skipped") sk.push(i);
+          const k = panelKey(mode, i + 1);
+          if (s.checked && !loadPanel(k)) savePanel(k, { done: s.checked }, true);
+        });
+        startedRef.current = r.startedAt; endedRef.current = r.endedAt; skippedRef.current = sk; editedRef.current = r.editedAt || null;
+        setStartedAt(r.startedAt); setEndedAt(r.endedAt); setSkipped(sk); setTimes(t);
+        setPos(STEPS_BY_MODE[mode].length + 1);
+      }, [mode]);
+      // From the done screen: open a step to change it (its time isn't counted), then come straight back.
+      const editStep = useCallback((i) => { setEditing(true); setPos(i + 1); }, []);
+      const finishEdit = useCallback((skip) => {
+        const p = posRef.current, i = p - 1, has = skippedRef.current.includes(i), cap = STEPS_BY_MODE[mode].length + 1;
+        if (skip && !has) skippedRef.current = [...skippedRef.current, i].sort((a, b) => a - b);
+        if (!skip && has) skippedRef.current = skippedRef.current.filter((x) => x !== i);
+        setSkipped(skippedRef.current);
+        if (skip) stopStepTimer(mode, p, true);
+        editedRef.current = Date.now();
+        setEditing(false); setPos(cap);
+        setTimes((t) => { save(cap, t, true); return t; });
+      }, [mode, save]);
+      // Stops the stopwatch, and the step's timer if one is running (that is resumed by hand).
+      const togglePause = useCallback(() => {
+        const on = !pausedRef.current;
+        if (on) { keepRef.current = nextMorning(); if (liveTimer.pause) liveTimer.pause(); }
+        pausedRef.current = on ? Date.now() : null; setPaused(pausedRef.current);
+        setTimes((t) => { save(posRef.current, t, true); return t; });
+      }, [save]);
+      const home = useCallback(() => { setEditing(false); setPos(0); }, []);
 
       const go = useCallback((next) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
@@ -1370,14 +1863,26 @@
         setTimes((t) => { save(clamped, t, true); return t; });
       }, [mode, save, resetRun]);
 
+      // Done marks the step done (also undoing an earlier Skip of it); Skip marks it not done.
+      const advance = useCallback((skip) => {
+        const p = posRef.current, i = p - 1, has = skippedRef.current.includes(i);
+        if (skip && !has) skippedRef.current = [...skippedRef.current, i].sort((a, b) => a - b);
+        if (!skip && has) skippedRef.current = skippedRef.current.filter((x) => x !== i);
+        setSkipped(skippedRef.current);
+        if (skip) stopStepTimer(mode, p, true);
+        go(p + 1);
+      }, [mode, go]);
+
       const begin = useCallback(() => {
         setLaunching(true);       // fade the intro line out while the button morphs
         // Only the first launch of a run stamps the start — stepping Back to the intro and forward
-        // again is navigation, not a restart, so the original start time stands.
+        // again is navigation, not a restart, so the original start time stands. A finished run still in
+        // memory here is an earlier day's (today's would offer Review), so clear it first.
+        if (endedRef.current != null) resetRun();
         if (startedRef.current == null) { startedRef.current = Date.now(); setStartedAt(startedRef.current); }
         go(1);
         setTimeout(() => setLaunching(false), 340);
-      }, [go]);
+      }, [go, resetRun]);
 
       const [timerAlert, setTimerAlert] = useState(() => {
         try { return localStorage.getItem(ALERT_KEY) === "notify" ? "notify" : "alarm"; } catch (e) { return "alarm"; }
@@ -1400,7 +1905,7 @@
       // If iOS discards the page outright, the span away is recovered at reload from the saved
       // `at` stamp instead (see the restore effect above).
       useEffect(() => {
-        if (!isStep) { lastTickRef.current = null; return; }
+        if (!isStep || editing || paused) { lastTickRef.current = null; return; }
         lastTickRef.current = Date.now();
         const flush = () => {
           if (lastTickRef.current == null) return;
@@ -1426,7 +1931,7 @@
           window.removeEventListener("pagehide", flush);
           lastTickRef.current = null;
         };
-      }, [isStep, stepIdx, save]);
+      }, [isStep, stepIdx, save, editing, paused]);
 
       // A mobile URL bar collapsing resizes the viewport, which shifts the CTA's resting position.
       // .cta transitions transform (for the intro→step morph), so that shift was being animated —
@@ -1452,7 +1957,7 @@
         };
       }, []);
 
-      // The header restart arms on first tap; disarm it if the second tap doesn't come.
+      // Start over arms on first tap; disarm it if the second tap doesn't come.
       useEffect(() => {
         if (!confirmRestart) return;
         const id = setTimeout(() => setConfirmRestart(false), 4000);
@@ -1499,7 +2004,7 @@
 
       const totalSec = Object.keys(times).reduce((a, k) => a + (times[k] || 0), 0);
 
-      if (!loaded) return <div className="mr-root" data-theme={theme} style={rootStyle}><style>{CSS}</style></div>;
+      if (!loaded || pos > N + 1) return <div className="mr-root" data-theme={theme} style={rootStyle}><style>{CSS}</style></div>;
       const stepText = isStep ? steps[stepIdx] : "";
       const isPsycho = isStep && stepText === PSYCHO_STEP;
       const isMobility = isStep && stepText.toLowerCase().includes("mobility training");
@@ -1507,27 +2012,31 @@
       const isMeditate = isStep && stepText.toLowerCase().includes("meditate");
       const isPanel = isPsycho || isMobility || isWalk;
       const link = isStep ? stepLink(stepText) : null;
+      // One run per routine per day: once it's logged, the opening page offers it for review instead.
+      const logged = isIntro ? History.runs().find((r) => r.mode === mode && r.day === historyDay(Date.now(), mode)) : null;
+
+      const menu = (
+        <TopMenu>
+          <HistoryButton />
+          {NativeAlarm && (
+            <button className="mr-alert" onClick={toggleAlert} title={timerAlert === "notify" ? "Notification" : "Alarm"}
+              aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
+              <span key={timerAlert} className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
+            </button>
+          )}
+          {SyncLink && <SyncButton />}
+        </TopMenu>
+      );
 
       return (
         <div className="mr-root" data-theme={theme} style={rootStyle}>
           <style>{CSS}</style>
           {isDone && <Scene theme={theme} />}
           <div className="mr-frame">
-            {isIntro && (
-              <div className="mr-corner">
-              {NativeAlarm && (
-              <button className="mr-alert" onClick={toggleAlert}
-                aria-label={timerAlert === "notify" ? "Timers send a notification. Switch to alarms" : "Timers ring as alarms. Switch to notifications"}>
-                <span className="mr-alert-ico" aria-hidden="true">{timerAlert === "notify" ? "🔔" : "⏰"}</span>
-                {timerAlert === "notify" ? "Notification" : "Alarm"}
-              </button>
-              )}
-              {SyncLink && <SyncButton />}
-              </div>
-            )}
+            {isIntro && <div className="mr-corner">{menu}</div>}
             {isIntro && (
               <button className="mr-theme" onClick={toggleMode} aria-label="Switch between morning and night routine">
-                {mode === "night" ? "☀" : "☾"}
+                <span key={mode} className="ico-swap">{mode === "night" ? "☀" : "☾"}</span>
               </button>
             )}
 
@@ -1535,16 +2044,18 @@
               {isStep && (
                 <>
                   <div className="mr-eyebrow-row">
-                    <span className={"mr-eyebrow" + (confirmRestart ? " armed" : "")}>
-                      {confirmRestart ? "tap again to restart" : `${MODE_META[mode].label} · step ${pos} of ${N}`}
+                    {menu}
+                    <span className={"mr-eyebrow" + (paused ? " on" : "")}>
+                      {`${paused ? "Paused" : MODE_META[mode].label} · step ${pos}/${N}`}
                     </span>
                     <span className="mr-watch-row">
                       <span className="mr-watch" aria-label="time elapsed since starting">{fmt(totalSec)}</span>
-                      <button
-                        className={"mr-restart" + (confirmRestart ? " armed" : "")}
-                        onClick={() => { if (confirmRestart) { setConfirmRestart(false); resetRun(); } else setConfirmRestart(true); }}
-                        aria-label={confirmRestart ? "Tap again to restart the routine" : "Restart the routine"}
-                      >↺</button>
+                      {!editing && (
+                        <button className={"mr-pause" + (paused ? " on" : "")} onClick={togglePause}
+                          title={paused ? "Resume" : "Pause"} aria-label={paused ? "Resume the routine" : "Pause the routine"}>
+                          <span key={!!paused} className="ico-swap" style={{ display: "flex" }} aria-hidden="true"><PauseIcon paused={paused} /></span>
+                        </button>
+                      )}
                     </span>
                   </div>
                   <div className="mr-track"><div className="mr-fill" style={{ width: `${(pos / N) * 100}%` }} /></div>
@@ -1553,10 +2064,12 @@
             </header>
 
             {(isIntro || launching) && INTRO_LINE[mode] && (
-              <p className={"mr-intro-line" + (launching ? " out" : "")} key={mode}>{INTRO_LINE[mode]}</p>
+              <p className={"mr-intro-line" + (launching ? " out" : "")} key={mode + !!logged}>
+                {logged ? `${MODE_META[mode].label} routine done` : INTRO_LINE[mode]}
+              </p>
             )}
 
-            <main className={"mr-main" + (isPanel ? " panel" : "")}>
+            <main className={"mr-main" + (isPanel ? " panel" : "") + (isStep && paused ? " held" : "")}>
               {isPsycho && <PsychoReview key={mode + pos} />}
               {isMobility && <MobilityChecklist key={mode + pos} sections={MOBILITY} title="Mobility training" storeKey={panelKey(mode, pos)} />}
               {isWalk && <MobilityChecklist key={mode + pos} sections={ROLLOUT_BY_MODE[mode]} title={stepText} storeKey={panelKey(mode, pos)} />}
@@ -1574,14 +2087,17 @@
               <button
                 ref={ctaRef}
                 className={"cta " + (isIntro ? "cta-intro enter" : "cta-step")}
-                onClick={isIntro ? begin : () => go(pos + 1)}
+                onClick={isIntro ? (logged ? () => review(logged) : begin) : () => (paused ? togglePause() : editing ? finishEdit(false) : advance(false))}
               >
-                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{MANTRA[mode]}</span>
-                <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>Done</span>
+                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{logged ? "Review" : MANTRA[mode]}</span>
+                <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>{isStep && paused ? "Resume" : "Done"}</span>
               </button>
             )}
-            {isStep && (
-              <div className="cta-back"><button className="mr-ghost" onClick={() => go(pos - 1)}>‹ Back</button></div>
+            {isStep && !paused && (
+              <div className="cta-back">
+                <button className="mr-ghost" onClick={() => (editing ? (setEditing(false), setPos(N + 1)) : go(pos - 1))}>‹ Back</button>
+                <button className="mr-ghost" onClick={() => (editing ? finishEdit(true) : advance(true))} aria-label="Skip this step (logged as not done)">Skip ›</button>
+              </div>
             )}
 
             {isDone && (
@@ -1595,13 +2111,20 @@
                   </div>
                   <ul className="done-breakdown" style={{ "--rows": Math.ceil(steps.length / 2) }}>
                     {steps.map((s, i) => (
-                      <li key={i}><span className="db-name">{s}</span><span className="db-time">{fmt(times[i] || 0)}</span></li>
+                      <li key={i} className={skipped.includes(i) ? "skipped" : ""}>
+                        <button className="db-row" onClick={() => editStep(i)} aria-label={`Edit: ${s}`}>
+                          <span className="db-name">{s}</span><span className="db-time">{skipped.includes(i) ? "skipped" : fmt(times[i] || 0)}</span>
+                        </button>
+                      </li>
                     ))}
                   </ul>
                 </div>
                 <div className="done-actions">
-                  <button className="mr-btn done-restart" onClick={resetRun}>Start over</button>
-                  <button className="mr-ghost done-back" onClick={() => go(N)}>‹ Back</button>
+                  <button className={"mr-btn done-restart" + (confirmRestart ? " armed" : "")}
+                    onClick={() => { if (confirmRestart) { setConfirmRestart(false); startOver(); } else setConfirmRestart(true); }}>
+                    <span key={confirmRestart}>{confirmRestart ? "Tap again to start over" : "Start over"}</span>
+                  </button>
+                  <button className="mr-ghost done-back" onClick={home}>‹ Back</button>
                 </div>
               </>
             )}

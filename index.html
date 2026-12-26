@@ -547,7 +547,7 @@
 
     /* ── Done-screen outdoors scene (full-screen) ── */
     .done-restart{ min-width:auto; padding:.9rem 2.4rem; }
-    .done-restart.armed{ animation:mob-pulse 1s ease-in-out infinite; }
+    .done-restart > span{ display:inline-block; animation:mr-fadein 220ms ease both; }
     .db-row{ appearance:none; border:none; background:none; font:inherit; color:inherit; cursor:pointer; padding:0; width:100%;
       display:flex; align-items:baseline; justify-content:space-between; gap:1rem; text-align:left; }
     /* buttons low over the hills, on a frosted card so they stay legible against the dark green */
@@ -710,12 +710,13 @@
       .cta{ bottom:calc(2.8rem + 34px); }
       .cta-back{ bottom:calc(.15rem + 34px); }
       .done-actions{ bottom:calc(.9rem + 34px); }
+      .done-summary{ bottom:calc(9rem + 34px); }
     }
     @media (prefers-reduced-motion: reduce){
       .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
       .mr-alert-ico,.ico-swap,.hist-scrim,.hist-scrim .hist-card{ animation:none; }
-      .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.done-restart.armed,.scene,.scene *{ animation:none; }
+      .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.done-restart > span,.scene,.scene *{ animation:none; }
     }
     `;
 
@@ -1966,7 +1967,7 @@
 
             {(isIntro || launching) && INTRO_LINE[mode] && (
               <p className={"mr-intro-line" + (launching ? " out" : "")} key={mode + !!logged}>
-                {logged ? `${MODE_META[mode].label} routine done for today` : INTRO_LINE[mode]}
+                {logged ? `${MODE_META[mode].label} routine done` : INTRO_LINE[mode]}
               </p>
             )}
 
@@ -1990,7 +1991,7 @@
                 className={"cta " + (isIntro ? "cta-intro enter" : "cta-step")}
                 onClick={isIntro ? (logged ? () => review(logged) : begin) : () => (editing ? finishEdit(false) : advance(false))}
               >
-                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{logged ? "Review your routine" : MANTRA[mode]}</span>
+                <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{logged ? "Review" : MANTRA[mode]}</span>
                 <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>Done</span>
               </button>
             )}
@@ -2023,7 +2024,7 @@
                 <div className="done-actions">
                   <button className={"mr-btn done-restart" + (confirmRestart ? " armed" : "")}
                     onClick={() => { if (confirmRestart) { setConfirmRestart(false); startOver(); } else setConfirmRestart(true); }}>
-                    {confirmRestart ? "Tap again to start over" : "Start over"}
+                    <span key={confirmRestart}>{confirmRestart ? "Tap again to start over" : "Start over"}</span>
                   </button>
                   <button className="mr-ghost done-back" onClick={home}>‹ Back</button>
                 </div>

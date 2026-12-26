@@ -1328,6 +1328,15 @@
     //   Wi-Fi sync) writes only if the file still hasn't shown up HISTORY_WAIT_MS later. That's checked
     //   whenever the app opens or comes back, since iOS freezes timers in the background.
     //   list() returns each file's modified time, so only new or changed files are read.
+    // The routine for the time of day: night from 5 PM, morning from 5 AM. `slot` names the half-day,
+    // so the app switches once per 5 o'clock and a manual switch sticks until the next one.
+    const AUTO_MODE_KEY = "routine-mode-slot";
+    function clockMode() {
+      const d = new Date(), h = d.getHours(), night = h >= 17 || h < 5;
+      d.setHours(h - 5);
+      return { mode: night ? "night" : "morning", slot: ymd(d) + (night ? "-night" : "-morning") };
+    }
+
     const HISTORY_KEY = "routine-history";
     const HISTORY_WAIT_MS = 10 * 60 * 1000;
     const HistoryDir = window.RoutineHistory || null;
@@ -1579,6 +1588,26 @@
           if (saved === "morning" || saved === "night") setMode(saved);
           // default to morning (light); intentionally do NOT follow the OS dark-mode preference
         } catch (e) {}
+      }, []);
+      // At launch and on return to the app, switch to the clock's routine (clockMode), unless a run of
+      // the current one is under way.
+      useEffect(() => {
+        const auto = () => {
+          try {
+            const { mode: want, slot } = clockMode();
+            if (localStorage.getItem(AUTO_MODE_KEY) === slot) return;
+            const cur = localStorage.getItem(MODE_KEY) || "morning";
+            const p = JSON.parse(localStorage.getItem(progKey(cur)) || "null");
+            if (cur !== want && p && p.day === routineDay() && p.pos > 0 && p.pos <= STEPS_BY_MODE[cur].length) return;
+            localStorage.setItem(AUTO_MODE_KEY, slot);
+            if (cur !== want) { setMode(want); Sync.put(MODE_KEY, want, true); }
+          } catch (e) {}
+        };
+        auto();
+        const onVis = () => { if (document.visibilityState === "visible") auto(); };
+        document.addEventListener("visibilitychange", onVis);
+        window.addEventListener("focus", onVis);
+        return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onVis); };
       }, []);
       const restore = useCallback((mode) => {
         const cap = STEPS_BY_MODE[mode].length + 1;

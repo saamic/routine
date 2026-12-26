@@ -547,6 +547,9 @@
 
     /* ── Done-screen outdoors scene (full-screen) ── */
     .done-restart{ min-width:auto; padding:.9rem 2.4rem; }
+    .done-restart.armed{ animation:mob-pulse 1s ease-in-out infinite; }
+    .db-row{ appearance:none; border:none; background:none; font:inherit; color:inherit; cursor:pointer; padding:0; width:100%;
+      display:flex; align-items:baseline; justify-content:space-between; gap:1rem; text-align:left; }
     /* buttons low over the hills, on a frosted card so they stay legible against the dark green */
     .done-actions{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(.9rem + env(safe-area-inset-bottom));
       width:max-content; max-width:90%; padding:.9rem 1.4rem 1rem; border-radius:1.5rem;
@@ -712,7 +715,7 @@
       .mr-root,.mr-fill,.mr-btn,.mr-theme,.mr-alert,.cta{ transition:none; }
       .mr-step,.mr-lead,.mr-sub,.mr-intro-line,.cta-intro,.mob-head,.mob-body,.mr-link,.step-timer{ animation:none; }
       .mr-alert-ico,.ico-swap,.hist-scrim,.hist-scrim .hist-card{ animation:none; }
-      .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.scene,.scene *{ animation:none; }
+      .mob-chip.stop,.step-go.stop,.step-time.ring,.mr-restart.armed,.done-restart.armed,.scene,.scene *{ animation:none; }
     }
     `;
 
@@ -1362,10 +1365,15 @@
       const skipped = new Set(p.skipped || []);
       return {
         v: 1, mode, day: historyDay(p.startedAt), startedAt: p.startedAt, endedAt: p.endedAt,
+        ...(p.editedAt ? { editedAt: p.editedAt } : {}),
         tz: -new Date(p.startedAt).getTimezoneOffset(),   // minutes east of UTC: getTimezoneOffset() with its sign flipped
-        steps: steps.map((name, i) => ({
-          name, secs: Math.round((p.times || {})[i] || 0), status: skipped.has(i) ? "skipped" : "done",
-        })),
+        steps: steps.map((name, i) => {
+          const pan = loadPanel(panelKey(mode, i + 1));   // a checklist's ticked items
+          return {
+            name, secs: Math.round((p.times || {})[i] || 0), status: skipped.has(i) ? "skipped" : "done",
+            ...(pan && pan.done && pan.done.length ? { checked: pan.done } : {}),
+          };
+        }),
       };
     }
     function validRun(r) {
@@ -1373,6 +1381,8 @@
         Number.isFinite(r.startedAt) && Number.isFinite(r.endedAt) && Array.isArray(r.steps) ? r : null;
     }
     const runName = (r) => `${r.mode}-${r.startedAt}.json`;
+    // Which copy of a run is newer: its finish, or a later edit (or deletion) from the done screen.
+    const runStamp = (r) => Math.max(r.endedAt, r.editedAt || 0);
     const runSecs = (r) => r.steps.reduce((a, s) => a + (s.secs || 0), 0);
     const History = (() => {
       let c = null;
@@ -1397,7 +1407,7 @@
           if (cur && JSON.stringify(cur) === JSON.stringify(r)) return;
           pending[n] = 0;
         } else {
-          if (cur && cur.endedAt >= r.endedAt) return;
+          if (cur && runStamp(cur) >= runStamp(r)) return;
           if (pending[n] !== 0) pending[n] = pending[n] || Date.now() + HISTORY_WAIT_MS;
         }
         runs[n] = r;
@@ -1422,18 +1432,18 @@
           if (!f.downloaded || (s && s.m === f.modified)) continue;
           let r = null;
           try { r = validRun(JSON.parse(await HistoryDir.read(f.name))); } catch (e) { continue; }
-          seen[f.name] = { m: f.modified, e: r ? r.endedAt : null };
+          seen[f.name] = { m: f.modified, e: r ? runStamp(r) : null };
           if (!r || runName(r) !== f.name) continue;
           const cur = runs[f.name];
           // A run finished here and not yet written keeps our copy unless the folder's is newer.
-          if (!cur || r.endedAt > cur.endedAt || (r.endedAt === cur.endedAt && pending[f.name] !== 0)) runs[f.name] = r;
+          if (!cur || runStamp(r) > runStamp(cur) || (runStamp(r) === runStamp(cur) && pending[f.name] !== 0)) runs[f.name] = r;
         }
         notify();
         for (const n of Object.keys(pending)) {
           const r = runs[n], f = there.get(n), s = seen[n];
           if (!r) { delete pending[n]; continue; }
           if (f && !(s && s.m === f.modified)) continue;            // there, but not read yet (downloading)
-          if (f && s.e != null && (pending[n] === 0 ? s.e > r.endedAt : s.e >= r.endedAt)) { delete pending[n]; continue; }
+          if (f && s.e != null && (pending[n] === 0 ? s.e > runStamp(r) : s.e >= runStamp(r))) { delete pending[n]; continue; }
           if (pending[n] > Date.now()) continue;                     // give the other device's copy time to arrive
           await HistoryDir.write(n, JSON.stringify(r, null, 1));
           delete pending[n];
@@ -1453,7 +1463,7 @@
         remove: (mode, startedAt) => {
           const n = `${mode}-${startedAt}.json`, cur = runs[n];
           if (!cur || cur.deleted) return;
-          runs[n] = { ...cur, deleted: true, endedAt: Math.max(Date.now(), cur.endedAt + 1) };
+          runs[n] = { ...cur, deleted: true, editedAt: Math.max(Date.now(), runStamp(cur) + 1) };
           pending[n] = 0;
           persist(); notify(); soon();
         },
@@ -1597,11 +1607,11 @@
       // Mirrored into refs so `save` always writes the current values (state lands a tick later).
       const [startedAt, setStartedAt] = useState(null);
       const [endedAt, setEndedAt] = useState(null);
-      const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null);
+      const startedRef = useRef(null), endedRef = useRef(null), resetRef = useRef(null), editedRef = useRef(null);
+      const [editing, setEditing] = useState(false);   // on a step opened from the done screen
       const [skipped, setSkipped] = useState([]);   // indexes of the steps skipped in this run
       const skippedRef = useRef([]);
       const [confirmRestart, setConfirmRestart] = useState(false);
-      const [askStartOver, setAskStartOver] = useState(false);
       const [, historyChanged] = useState(0);
       useEffect(() => History.watch(() => historyChanged((n) => n + 1)), []);
       const ctaRef = useRef(null);
@@ -1646,7 +1656,7 @@
       }, []);
       const restore = useCallback((mode) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
-        let p = 0, t = {}, st = null, en = null, rs = null, sk = [];
+        let p = 0, t = {}, st = null, en = null, rs = null, sk = [], ed = null;
         try {
           const raw = localStorage.getItem(progKey(mode));
           if (raw) {
@@ -1654,7 +1664,7 @@
             if (s.day === routineDay() && typeof s.pos === "number") {
               p = Math.max(0, Math.min(cap, s.pos)); t = s.times || {};
               st = s.startedAt || null; en = s.endedAt || null; rs = s.resetAt || null;
-              sk = Array.isArray(s.skipped) ? s.skipped : [];
+              sk = Array.isArray(s.skipped) ? s.skipped : []; ed = s.editedAt || null;
               // iOS discards suspended PWAs, and the in-memory stopwatch anchor dies with the
               // page. `at` is the last moment the old page was alive (every save stamps it, and
               // the stopwatch saves each second and on the way to background), so a load mid-step
@@ -1668,8 +1678,8 @@
             }
           }
         } catch (e) {}
-        startedRef.current = st; endedRef.current = en; resetRef.current = rs; skippedRef.current = sk;
-        setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setSkipped(sk); setLoaded(true);
+        startedRef.current = st; endedRef.current = en; resetRef.current = rs; skippedRef.current = sk; editedRef.current = ed;
+        setEditing(false); setPos(p); setTimes(t); setStartedAt(st); setEndedAt(en); setSkipped(sk); setLoaded(true);
         return p;
       }, []);
       useEffect(() => { restore(mode); }, [mode, restore]);
@@ -1679,7 +1689,7 @@
       const save = useCallback((p, t, moved = false) => {
         const rec = {
           day: routineDay(), pos: p, times: t, startedAt: startedRef.current, endedAt: endedRef.current,
-          resetAt: resetRef.current, skipped: skippedRef.current,
+          resetAt: resetRef.current, skipped: skippedRef.current, editedAt: editedRef.current,
           at: Date.now(),   // last-alive stamp: lets a reload credit the span a discarded page was dead
         };
         Sync.put(progKey(mode), JSON.stringify(rec), moved);
@@ -1709,8 +1719,8 @@
       // freshly emptied `times`.
       const resetRun = useCallback(() => {
         lastTickRef.current = null;
-        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now(); skippedRef.current = [];
-        setStartedAt(null); setEndedAt(null); setSkipped([]);
+        startedRef.current = null; endedRef.current = null; resetRef.current = Sync.now(); skippedRef.current = []; editedRef.current = null;
+        setStartedAt(null); setEndedAt(null); setSkipped([]); setEditing(false);
         setPos(0); setTimes({}); save(0, {}, true);
         dropPanels(mode);
       }, [save, mode]);
@@ -1720,14 +1730,32 @@
         if (startedRef.current) History.remove(mode, startedRef.current);
         resetRun();
       }, [mode, resetRun]);
-      // Opens the done screen on today's logged run. Nothing is saved until you change something.
+      // Opens the done screen on today's logged run, checklists included. Nothing is saved until you edit.
       const review = useCallback((r) => {
         const t = {}, sk = [];
-        r.steps.forEach((s, i) => { t[i] = s.secs; if (s.status === "skipped") sk.push(i); });
-        startedRef.current = r.startedAt; endedRef.current = r.endedAt; skippedRef.current = sk;
+        r.steps.forEach((s, i) => {
+          t[i] = s.secs;
+          if (s.status === "skipped") sk.push(i);
+          const k = panelKey(mode, i + 1);
+          if (s.checked && !loadPanel(k)) savePanel(k, { done: s.checked }, true);
+        });
+        startedRef.current = r.startedAt; endedRef.current = r.endedAt; skippedRef.current = sk; editedRef.current = r.editedAt || null;
         setStartedAt(r.startedAt); setEndedAt(r.endedAt); setSkipped(sk); setTimes(t);
         setPos(STEPS_BY_MODE[mode].length + 1);
       }, [mode]);
+      // From the done screen: open a step to change it (its time isn't counted), then come straight back.
+      const editStep = useCallback((i) => { setEditing(true); setPos(i + 1); }, []);
+      const finishEdit = useCallback((skip) => {
+        const p = posRef.current, i = p - 1, has = skippedRef.current.includes(i), cap = STEPS_BY_MODE[mode].length + 1;
+        if (skip && !has) skippedRef.current = [...skippedRef.current, i].sort((a, b) => a - b);
+        if (!skip && has) skippedRef.current = skippedRef.current.filter((x) => x !== i);
+        setSkipped(skippedRef.current);
+        if (skip) stopStepTimer(mode, p, true);
+        editedRef.current = Date.now();
+        setEditing(false); setPos(cap);
+        setTimes((t) => { save(cap, t, true); return t; });
+      }, [mode, save]);
+      const home = useCallback(() => { setEditing(false); setPos(0); }, []);
 
       const go = useCallback((next) => {
         const cap = STEPS_BY_MODE[mode].length + 1;
@@ -1782,7 +1810,7 @@
       // If iOS discards the page outright, the span away is recovered at reload from the saved
       // `at` stamp instead (see the restore effect above).
       useEffect(() => {
-        if (!isStep) { lastTickRef.current = null; return; }
+        if (!isStep || editing) { lastTickRef.current = null; return; }
         lastTickRef.current = Date.now();
         const flush = () => {
           if (lastTickRef.current == null) return;
@@ -1808,7 +1836,7 @@
           window.removeEventListener("pagehide", flush);
           lastTickRef.current = null;
         };
-      }, [isStep, stepIdx, save]);
+      }, [isStep, stepIdx, save, editing]);
 
       // A mobile URL bar collapsing resizes the viewport, which shifts the CTA's resting position.
       // .cta transitions transform (for the intro→step morph), so that shift was being animated —
@@ -1960,7 +1988,7 @@
               <button
                 ref={ctaRef}
                 className={"cta " + (isIntro ? "cta-intro enter" : "cta-step")}
-                onClick={isIntro ? (logged ? () => review(logged) : begin) : () => advance(false)}
+                onClick={isIntro ? (logged ? () => review(logged) : begin) : () => (editing ? finishEdit(false) : advance(false))}
               >
                 <span className={"cta-lbl cta-lbl-a" + (isIntro ? " on" : "")}>{logged ? "Review your routine" : MANTRA[mode]}</span>
                 <span className={"cta-lbl cta-lbl-b" + (isIntro ? "" : " on")}>Done</span>
@@ -1968,8 +1996,8 @@
             )}
             {isStep && (
               <div className="cta-back">
-                <button className="mr-ghost" onClick={() => go(pos - 1)}>‹ Back</button>
-                <button className="mr-ghost" onClick={() => advance(true)} aria-label="Skip this step (logged as not done)">Skip ›</button>
+                <button className="mr-ghost" onClick={() => (editing ? (setEditing(false), setPos(N + 1)) : go(pos - 1))}>‹ Back</button>
+                <button className="mr-ghost" onClick={() => (editing ? finishEdit(true) : advance(true))} aria-label="Skip this step (logged as not done)">Skip ›</button>
               </div>
             )}
 
@@ -1984,26 +2012,21 @@
                   </div>
                   <ul className="done-breakdown" style={{ "--rows": Math.ceil(steps.length / 2) }}>
                     {steps.map((s, i) => (
-                      <li key={i} className={skipped.includes(i) ? "skipped" : ""}><span className="db-name">{s}</span><span className="db-time">{skipped.includes(i) ? "skipped" : fmt(times[i] || 0)}</span></li>
+                      <li key={i} className={skipped.includes(i) ? "skipped" : ""}>
+                        <button className="db-row" onClick={() => editStep(i)} aria-label={`Edit: ${s}`}>
+                          <span className="db-name">{s}</span><span className="db-time">{skipped.includes(i) ? "skipped" : fmt(times[i] || 0)}</span>
+                        </button>
+                      </li>
                     ))}
                   </ul>
                 </div>
                 <div className="done-actions">
-                  <button className="mr-btn done-restart" onClick={() => setAskStartOver(true)}>Start over</button>
-                  <button className="mr-ghost done-back" onClick={() => go(N)}>‹ Back</button>
+                  <button className={"mr-btn done-restart" + (confirmRestart ? " armed" : "")}
+                    onClick={() => { if (confirmRestart) { setConfirmRestart(false); startOver(); } else setConfirmRestart(true); }}>
+                    {confirmRestart ? "Tap again to start over" : "Start over"}
+                  </button>
+                  <button className="mr-ghost done-back" onClick={home}>‹ Back</button>
                 </div>
-                {askStartOver && (
-                  <div className="sync-scrim" onClick={(e) => { if (e.target === e.currentTarget) setAskStartOver(false); }}>
-                    <div className="sync-card" role="alertdialog" aria-modal="true" aria-label="Start over?">
-                      <p className="sync-title">Start over?</p>
-                      <p className="sync-text">This deletes this {MODE_META[mode].label.toLowerCase()} routine from your history.</p>
-                      <div className="sync-btns">
-                        <button className="mr-btn" onClick={() => { setAskStartOver(false); startOver(); }}>Start over</button>
-                        <button className="mr-ghost" onClick={() => setAskStartOver(false)}>Cancel</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </div>

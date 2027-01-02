@@ -8,7 +8,7 @@
 #   ROUTINE_TEAM_ID     the signing team ID                                required
 #   ROUTINE_RESIGN_AFTER_DAYS   re-sign once the last install is this old (default 4)
 #
-# Pass --force to re-sign regardless of age.
+# Pass --force to re-sign regardless of age, or of a routine being in progress.
 set -euo pipefail
 
 : "${ROUTINE_DEVICE_ID:?set ROUTINE_DEVICE_ID to the iPhone UDID}"
@@ -43,7 +43,9 @@ fail() {
   exit 1
 }
 
-if [[ "${1:-}" != "--force" && -n "$age_days" && "$age_days" -lt "$RESIGN_AFTER_DAYS" ]]; then
+FORCE=0
+[[ "${1:-}" == "--force" ]] && FORCE=1
+if [[ "$FORCE" == 0 && -n "$age_days" && "$age_days" -lt "$RESIGN_AFTER_DAYS" ]]; then
   log "last re-sign ${age_days}d ago; nothing to do"
   exit 0
 fi
@@ -71,6 +73,17 @@ fi
 xcrun devicectl device info details --device "$ROUTINE_DEVICE_ID" --timeout 60 >/dev/null 2>&1 \
   || fail "iPhone not reachable"
 
+# Installing restarts the app, so leave it alone mid-routine. If this can't tell, carry on: signing
+# matters more, and the app saves its progress as it goes.
+check_not_running() {
+  [[ "$FORCE" == 1 ]] && return
+  local state
+  state=$(node "$NATIVE_DIR/scripts/routine-running.mjs" "$ROUTINE_DEVICE_ID" "$BUNDLE_ID" 2>/dev/null) \
+    || log "couldn't tell whether a routine is in progress; carrying on"
+  [[ "$state" != running ]] || fail "a routine is in progress"
+}
+check_not_running
+
 log "re-signing (last success: $([[ -n "$age_days" ]] && echo "${age_days}d ago" || echo never))"
 
 # Xcode reuses a cached profile until it expires, which would re-sign with the OLD expiry
@@ -92,6 +105,7 @@ xcodebuild -quiet \
   DEVELOPMENT_TEAM="$ROUTINE_TEAM_ID" -allowProvisioningUpdates build >"$BUILD_LOG" 2>&1 \
   || fail "xcodebuild failed, see $BUILD_LOG"
 
+check_not_running   # again, in case one started during the build
 xcrun devicectl device install app --device "$ROUTINE_DEVICE_ID" \
   "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null \
   || fail "install failed"

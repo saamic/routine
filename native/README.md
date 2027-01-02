@@ -102,8 +102,10 @@ A free "Personal Team" signs apps for only 7 days. `scripts/resign-ios.sh` rebui
 the app on one iPhone (over USB or Wi-Fi) with a fresh 7-day profile. It also rebuilds `www/` from
 `../index.html`, so the phone picks up local edits. Run it every 4 hours from a launchd agent: it
 exits right away until the last install is 4 days old, then tries on every run until one works. It
-skips a run if the Mac is asleep or locked, since Xcode can't reach the phone or the keychain then. It
-sends one macOS notification per signing, if it still hasn't worked a day before the app expires.
+skips a run if the Mac is asleep or locked, since Xcode can't reach the phone or the keychain then, or
+if a routine is in progress on the phone (`scripts/routine-running.mjs`; one untouched for 3 hours
+doesn't count), since installing restarts the app. It sends one macOS notification per signing, if it
+still hasn't worked a day before the app expires.
 
 Gotcha it handles: Xcode reuses a cached profile until that profile expires, so a plain rebuild
 keeps the *old* expiry date. The script deletes Routine's cached profile first.
@@ -114,12 +116,12 @@ Setup, once:
 2. Save `~/Library/LaunchAgents/co.gatho.routine.resign.plist` with `ProgramArguments`
    `/bin/bash <repo>/native/scripts/resign-ios.sh`, `EnvironmentVariables` `ROUTINE_DEVICE_ID`
    (the UDID from `xcrun devicectl list devices`) and `ROUTINE_TEAM_ID`, a
-   `StartCalendarInterval` array with 0:00, 4:00, 8:00, 12:00, 16:00 and 20:00 (pick times you're not
-   mid-routine: an install restarts the app), and `StandardOutPath` / `StandardErrorPath` set to `~/Library/Logs/routine-resign.log`.
+   `StartCalendarInterval` array with 0:00, 4:00, 8:00, 12:00, 16:00 and 20:00, and
+   `StandardOutPath` / `StandardErrorPath` set to `~/Library/Logs/routine-resign.log`.
 3. `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/co.gatho.routine.resign.plist`
 
 Run it now: `launchctl kickstart gui/$(id -u)/co.gatho.routine.resign`, or the script with
-`--force` to ignore the 4-day check. Xcode's output from the last build is in
+`--force` to ignore the 4-day and in-progress checks. Xcode's output from the last build is in
 `~/Library/Application Support/routine-resign/last-build.log`.
 
 ## Notes

@@ -1,14 +1,14 @@
 #!/bin/bash
 # Re-sign and reinstall the iOS app on one iPhone, for a free ("Personal Team") Apple
-# account whose signing profiles expire after 7 days. Meant to run from launchd at 8 AM and
-# again at 3 PM (see README); it only rebuilds once the last successful install is old enough,
-# so the 3 PM run does nothing if the 8 AM one worked.
+# account whose signing profiles expire after 7 days. Meant to run from launchd every
+# 4 hours (see README); it exits right away until the last successful install is old enough, then
+# tries on every run until one works.
 #
 #   ROUTINE_DEVICE_ID   the iPhone's UDID (xcrun devicectl list devices)   required
 #   ROUTINE_TEAM_ID     the signing team ID                                required
 #   ROUTINE_RESIGN_AFTER_DAYS   re-sign once the last install is this old (default 4)
 #
-# Pass --force to re-sign regardless of age.
+# Pass --force to re-sign regardless of age, or of a routine being in progress.
 set -euo pipefail
 
 : "${ROUTINE_DEVICE_ID:?set ROUTINE_DEVICE_ID to the iPhone UDID}"
@@ -20,6 +20,7 @@ EXPIRY_DAYS=7
 NATIVE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE_DIR="$HOME/Library/Application Support/routine-resign"
 STAMP="$STATE_DIR/last-success"
+NOTICE="$STATE_DIR/due-notice"   # touched when the expiry notification is sent
 DERIVED="$HOME/Library/Caches/routine-resign/DerivedData"
 BUILD_LOG="$STATE_DIR/last-build.log"
 PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -33,14 +34,18 @@ age_days=""
 
 fail() {
   log "FAILED: $1"
-  # Only nag once the installed app is close to expiring; earlier misses retry at the next run.
-  if [[ -z "$age_days" || "$age_days" -ge $((EXPIRY_DAYS - 1)) ]]; then
-    notify "Couldn't re-sign Routine ($1). It has expired or will within a day. Keep the Mac awake and unlocked at 8 AM or 3 PM, with your iPhone on USB or the same Wi-Fi."
+  # Notify once per signing, a day before the installed app expires; earlier misses just retry at
+  # the next run. A successful install makes the stamp newer than the notice, which re-arms it.
+  if [[ ( -z "$age_days" || "$age_days" -ge $((EXPIRY_DAYS - 1)) ) && ! "$NOTICE" -nt "$STAMP" ]]; then
+    notify "Couldn't re-sign Routine ($1). It has expired or will within a day. It retries every 4 hours: keep the Mac awake and unlocked, with your iPhone on USB or the same Wi-Fi."
+    touch "$NOTICE"
   fi
   exit 1
 }
 
-if [[ "${1:-}" != "--force" && -n "$age_days" && "$age_days" -lt "$RESIGN_AFTER_DAYS" ]]; then
+FORCE=0
+[[ "${1:-}" == "--force" ]] && FORCE=1
+if [[ "$FORCE" == 0 && -n "$age_days" && "$age_days" -lt "$RESIGN_AFTER_DAYS" ]]; then
   log "last re-sign ${age_days}d ago; nothing to do"
   exit 0
 fi
@@ -68,6 +73,17 @@ fi
 xcrun devicectl device info details --device "$ROUTINE_DEVICE_ID" --timeout 60 >/dev/null 2>&1 \
   || fail "iPhone not reachable"
 
+# Installing restarts the app, so leave it alone mid-routine. If this can't tell, carry on: signing
+# matters more, and the app saves its progress as it goes.
+check_not_running() {
+  [[ "$FORCE" == 1 ]] && return
+  local state
+  state=$(node "$NATIVE_DIR/scripts/routine-running.mjs" "$ROUTINE_DEVICE_ID" "$BUNDLE_ID" 2>/dev/null) \
+    || log "couldn't tell whether a routine is in progress; carrying on"
+  [[ "$state" != running ]] || fail "a routine is in progress"
+}
+check_not_running
+
 log "re-signing (last success: $([[ -n "$age_days" ]] && echo "${age_days}d ago" || echo never))"
 
 # Xcode reuses a cached profile until it expires, which would re-sign with the OLD expiry
@@ -89,6 +105,7 @@ xcodebuild -quiet \
   DEVELOPMENT_TEAM="$ROUTINE_TEAM_ID" -allowProvisioningUpdates build >"$BUILD_LOG" 2>&1 \
   || fail "xcodebuild failed, see $BUILD_LOG"
 
+check_not_running   # again, in case one started during the build
 xcrun devicectl device install app --device "$ROUTINE_DEVICE_ID" \
   "$DERIVED/Build/Products/Debug-iphoneos/App.app" >/dev/null \
   || fail "install failed"

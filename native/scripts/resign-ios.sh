@@ -1,8 +1,8 @@
 #!/bin/bash
 # Re-sign and reinstall the iOS app on one iPhone, for a free ("Personal Team") Apple
-# account whose signing profiles expire after 7 days. Meant to run from launchd at 8 AM and
-# again at 3 PM (see README); it only rebuilds once the last successful install is old enough,
-# so the 3 PM run does nothing if the 8 AM one worked.
+# account whose signing profiles expire after 7 days. Meant to run from launchd every
+# 4 hours (see README); it exits right away until the last successful install is old enough, then
+# tries on every run until one works.
 #
 #   ROUTINE_DEVICE_ID   the iPhone's UDID (xcrun devicectl list devices)   required
 #   ROUTINE_TEAM_ID     the signing team ID                                required
@@ -20,6 +20,7 @@ EXPIRY_DAYS=7
 NATIVE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE_DIR="$HOME/Library/Application Support/routine-resign"
 STAMP="$STATE_DIR/last-success"
+NOTICE="$STATE_DIR/due-notice"   # touched when the expiry notification is sent
 DERIVED="$HOME/Library/Caches/routine-resign/DerivedData"
 BUILD_LOG="$STATE_DIR/last-build.log"
 PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -33,9 +34,11 @@ age_days=""
 
 fail() {
   log "FAILED: $1"
-  # Only nag once the installed app is close to expiring; earlier misses retry at the next run.
-  if [[ -z "$age_days" || "$age_days" -ge $((EXPIRY_DAYS - 1)) ]]; then
-    notify "Couldn't re-sign Routine ($1). It has expired or will within a day. Keep the Mac awake and unlocked at 8 AM or 3 PM, with your iPhone on USB or the same Wi-Fi."
+  # Notify once per signing, a day before the installed app expires; earlier misses just retry at
+  # the next run. A successful install makes the stamp newer than the notice, which re-arms it.
+  if [[ ( -z "$age_days" || "$age_days" -ge $((EXPIRY_DAYS - 1)) ) && ! "$NOTICE" -nt "$STAMP" ]]; then
+    notify "Couldn't re-sign Routine ($1). It has expired or will within a day. It retries every 4 hours: keep the Mac awake and unlocked, with your iPhone on USB or the same Wi-Fi."
+    touch "$NOTICE"
   fi
   exit 1
 }
